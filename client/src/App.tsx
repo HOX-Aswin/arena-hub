@@ -44,8 +44,7 @@ export function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [room, setRoom] = useState<ActiveRoomState | null>(null);
 
-  const appContainerRef = useRef<HTMLDivElement | null>(null);
-  const fullscreen = useFullscreen(appContainerRef);
+  const fullscreen = useFullscreen();
 
   const pendingAutoJoinRef = useRef<string>(initialHashCode);
   const playerNameRef = useRef<string>(playerName);
@@ -152,11 +151,14 @@ export function App() {
       return;
     }
     setErrorMsg(null);
+    if (detectTouchDevice()) {
+      fullscreen.enterFullscreen(true);
+    }
     wsClient.joinRoom(code, playerName.trim() || 'Pilot');
   };
 
   const handleLeaveRoom = () => {
-    void fullscreen.exitFullscreen();
+    fullscreen.exitFullscreen();
     wsClient.leaveRoom();
     setRoom(null);
     setErrorMsg(null);
@@ -197,7 +199,7 @@ export function App() {
         onStartMatch={() => {
           setErrorMsg(null);
           if (detectTouchDevice()) {
-            void fullscreen.enterFullscreen(true);
+            fullscreen.enterFullscreen(true);
           }
           wsClient.startMatch();
         }}
@@ -237,7 +239,7 @@ export function App() {
   }
 
   return (
-    <div ref={appContainerRef} className="min-h-dvh w-full bg-[#050814]">
+    <div className="min-h-dvh w-full bg-[#050814]">
       {content}
     </div>
   );

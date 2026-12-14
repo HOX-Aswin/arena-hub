@@ -214,7 +214,7 @@ export function TouchControls({
   return (
     <div
       data-testid="touch-controls-overlay"
-      className="pointer-events-none fixed inset-x-0 bottom-0 top-14 z-20 select-none"
+      className="pointer-events-none fixed inset-x-0 bottom-0 top-14 z-[55] select-none"
       style={{
         touchAction: 'none',
         userSelect: 'none',

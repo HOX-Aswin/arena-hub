@@ -17,9 +17,9 @@ interface LockableOrientation extends ScreenOrientation {
 export interface FullscreenControls {
   isFullscreen: boolean;
   isSupported: boolean;
-  enterFullscreen: (lockLandscape?: boolean) => Promise<void>;
-  exitFullscreen: () => Promise<void>;
-  toggleFullscreen: (lockLandscape?: boolean) => Promise<void>;
+  enterFullscreen: (lockLandscape?: boolean) => void;
+  exitFullscreen: () => void;
+  toggleFullscreen: (lockLandscape?: boolean) => void;
 }
 
 function getFullscreenElement(): Element | null {
@@ -88,16 +88,22 @@ export function useFullscreen(
   }, []);
 
   const enterFullscreen = useCallback(
-    async (lockLandscape: boolean = true) => {
+    (lockLandscape: boolean = true) => {
       const target = (containerRef?.current ?? document.documentElement) as WebkitElement;
       if (!target) return;
 
       try {
         if (!getFullscreenElement()) {
           if (typeof target.requestFullscreen === 'function') {
-            await target.requestFullscreen();
+            const maybePromise = target.requestFullscreen();
+            if (maybePromise && typeof maybePromise.catch === 'function') {
+              maybePromise.catch(() => {});
+            }
           } else if (typeof target.webkitRequestFullscreen === 'function') {
-            await target.webkitRequestFullscreen();
+            const maybePromise = target.webkitRequestFullscreen();
+            if (maybePromise && typeof maybePromise.catch === 'function') {
+              maybePromise.catch(() => {});
+            }
           }
         }
       } catch {
@@ -111,14 +117,20 @@ export function useFullscreen(
     [containerRef]
   );
 
-  const exitFullscreen = useCallback(async () => {
+  const exitFullscreen = useCallback(() => {
     try {
       if (getFullscreenElement()) {
         const doc = document as WebkitDocument;
         if (typeof document.exitFullscreen === 'function') {
-          await document.exitFullscreen();
+          const maybePromise = document.exitFullscreen();
+          if (maybePromise && typeof maybePromise.catch === 'function') {
+            maybePromise.catch(() => {});
+          }
         } else if (typeof doc.webkitExitFullscreen === 'function') {
-          await doc.webkitExitFullscreen();
+          const maybePromise = doc.webkitExitFullscreen();
+          if (maybePromise && typeof maybePromise.catch === 'function') {
+            maybePromise.catch(() => {});
+          }
         }
       }
     } catch {
@@ -129,11 +141,11 @@ export function useFullscreen(
   }, []);
 
   const toggleFullscreen = useCallback(
-    async (lockLandscape: boolean = true) => {
+    (lockLandscape: boolean = true) => {
       if (getFullscreenElement()) {
-        await exitFullscreen();
+        exitFullscreen();
       } else {
-        await enterFullscreen(lockLandscape);
+        enterFullscreen(lockLandscape);
       }
     },
     [enterFullscreen, exitFullscreen]

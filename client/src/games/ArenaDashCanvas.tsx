@@ -85,18 +85,34 @@ export function ArenaDashCanvas({
   const arenaWrapperRef = useRef<HTMLDivElement | null>(null);
   const arenaStageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const localFullscreen = useFullscreen(arenaWrapperRef);
+  const localFullscreen = useFullscreen();
   const fullscreen = parentFullscreen ?? localFullscreen;
   const netcodeRef = useRef<NetcodeEngine>(new NetcodeEngine());
   const inputManagerRef = useRef<UnifiedInputManager>(new UnifiedInputManager());
   const playersRef = useRef<RoomPlayerInfo[]>(players);
   playersRef.current = players;
 
+  const [isTouchDevice] = useState<boolean>(() => detectTouchDevice());
   const [touchEnabled, setTouchEnabled] = useState<boolean>(() => detectTouchDevice());
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+  );
   const [isNarrowPortrait, setIsNarrowPortrait] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 && window.innerHeight > window.innerWidth : false
   );
   const [rotateBannerDismissed, setRotateBannerDismissed] = useState<boolean>(false);
+  const firstTouchAttemptedRef = useRef(false);
+
+  const isEdgeToEdge = isTouchDevice || isMobileViewport || fullscreen.isFullscreen;
+
+  const handleFirstTouchFullscreen = useCallback(() => {
+    if (firstTouchAttemptedRef.current) return;
+    if (!detectTouchDevice()) return;
+    firstTouchAttemptedRef.current = true;
+    if (!fullscreen.isFullscreen) {
+      fullscreen.enterFullscreen(true);
+    }
+  }, [fullscreen]);
 
   const handleTouchDirection = useCallback((dir: DirectionalFlags) => {
     inputManagerRef.current.setTouchDirection(dir);
@@ -112,6 +128,7 @@ export function ArenaDashCanvas({
     document.body.classList.add('arena-touch-lock');
 
     const updateOrientation = () => {
+      setIsMobileViewport(window.innerWidth < 1024);
       setIsNarrowPortrait(window.innerWidth < 640 && window.innerHeight > window.innerWidth);
     };
     window.addEventListener('resize', updateOrientation);
@@ -155,7 +172,7 @@ export function ArenaDashCanvas({
     observer.observe(stage);
 
     return () => observer.disconnect();
-  }, []);
+  }, [isEdgeToEdge]);
 
   const [hudWorld, setHudWorld] = useState<{
     timeLeft: number;
@@ -382,27 +399,21 @@ export function ArenaDashCanvas({
   const carrierName = players.find((p) => p.id === hudWorld.orbHolderId)?.name;
 
   const showTouchOverlay = touchEnabled && gameState !== RoomLifecycleState.GAME_OVER;
+  const scoreboardRows = hudWorld.scores.length > 0 ? hudWorld.scores : players;
 
-  return (
+  const hudControls = (
     <div
-      ref={arenaWrapperRef}
-      className="arena-touch-lock fixed inset-0 h-dvh w-screen overflow-hidden bg-[#050814]"
-      style={{
-        paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
-        paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
-        paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
-        paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
-      }}
+      className={`flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/75 px-2.5 py-1.5 backdrop-blur-md sm:rounded-2xl sm:px-4 sm:py-2 ${
+        isEdgeToEdge ? 'pointer-events-auto shadow-lg shadow-slate-950/60' : ''
+      }`}
     >
-      <div className="mx-auto flex h-full w-full max-w-7xl flex-col gap-2 sm:gap-3">
-        {/* Top HUD Bar */}
-        <div className="relative z-30 flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/80 px-2.5 py-1.5 backdrop-blur sm:rounded-2xl sm:px-4 sm:py-2.5">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-          <div className="shrink-0 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-xs font-bold text-cyan-300 sm:px-3 sm:py-1 sm:text-sm">
-            #{roomCode}
-          </div>
-          <div className="min-w-0">
-            <div className="truncate text-xs font-bold text-white sm:text-sm">Arena Dash</div>
+      <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+        <div className="shrink-0 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-xs font-bold text-cyan-300 sm:px-3 sm:py-1 sm:text-sm">
+          #{roomCode}
+        </div>
+        <div className="min-w-0">
+          <div className="truncate text-xs font-bold text-white sm:text-sm">Arena Dash</div>
+          {!isEdgeToEdge && (
             <div className="hidden truncate text-xs text-slate-400 sm:block">
               {carrierName ? (
                 <span>
@@ -412,22 +423,52 @@ export function ArenaDashCanvas({
                 'Grab the center Energy Orb!'
               )}
             </div>
-          </div>
+          )}
+        </div>
+      </div>
+
+      {/* Center Match Clock + Compact Edge Scoreboard Pills */}
+      <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+        <div
+          className={`shrink-0 rounded-lg border px-2.5 py-0.5 font-mono text-base font-bold tracking-wider sm:rounded-xl sm:px-3.5 sm:py-1 sm:text-xl ${
+            gameState === RoomLifecycleState.PLAYING && timeSeconds <= 10
+              ? 'animate-pulse border-rose-500/50 bg-rose-500/15 text-rose-300'
+              : 'border-slate-700 bg-slate-950/80 text-white'
+          }`}
+        >
+          {formattedClock}
         </div>
 
-        {/* Center Match Clock */}
-        <div className="flex shrink-0 items-center gap-3 sm:gap-4">
+        {/* Inline compact scoreboard pills when floating over edge-to-edge arena */}
+        {isEdgeToEdge && (
           <div
-            className={`rounded-lg border px-2.5 py-0.5 font-mono text-lg font-bold tracking-wider sm:rounded-xl sm:px-4 sm:py-1.5 sm:text-2xl ${
-              gameState === RoomLifecycleState.PLAYING && timeSeconds <= 10
-                ? 'animate-pulse border-rose-500/50 bg-rose-500/15 text-rose-300'
-                : 'border-slate-700 bg-slate-950/80 text-white'
-            }`}
+            data-testid="mobile-scoreboard"
+            className="hidden items-center gap-1.5 overflow-x-auto sm:flex"
           >
-            {formattedClock}
+            {scoreboardRows.map((p) => {
+              const color = PLAYER_PALETTE[p.colorIndex % PLAYER_PALETTE.length].fill;
+              const isCarrier = p.id === hudWorld.orbHolderId;
+              return (
+                <div
+                  key={p.id}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
+                    isCarrier
+                      ? 'border-rose-500/50 bg-rose-500/15 text-white'
+                      : 'border-slate-800 bg-slate-950/80 text-slate-200'
+                  }`}
+                >
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+                  <span className="max-w-[70px] truncate font-medium">{p.name}</span>
+                  {isCarrier && <Crown className="h-2.5 w-2.5 text-amber-400" />}
+                  <span className="font-mono font-bold text-cyan-300">{p.score}</span>
+                </div>
+              );
+            })}
           </div>
+        )}
 
-          {/* Dash Meter (Desktop / Tablet) */}
+        {/* Dash Meter (Desktop non-floating HUD) */}
+        {!isEdgeToEdge && (
           <div className="hidden w-36 flex-col gap-1 md:flex">
             <div className="flex items-center justify-between text-[11px] font-medium text-slate-300">
               <span className="flex items-center gap-1">
@@ -445,229 +486,274 @@ export function ArenaDashCanvas({
               />
             </div>
           </div>
-        </div>
+        )}
+      </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <button
+          type="button"
+          data-testid="touch-controls-toggle"
+          onClick={() => setTouchEnabled((prev) => !prev)}
+          aria-pressed={touchEnabled}
+          aria-label="Toggle Touch Controls"
+          title={touchEnabled ? 'Hide Touch Controls' : 'Show Touch Controls'}
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold transition sm:px-2.5 sm:py-1.5 ${
+            touchEnabled
+              ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
+              : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:border-slate-600'
+          }`}
+        >
+          <Gamepad2 className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Touch</span>
+        </button>
+
+        {fullscreen.isSupported && (
           <button
             type="button"
-            data-testid="touch-controls-toggle"
-            onClick={() => setTouchEnabled((prev) => !prev)}
-            aria-pressed={touchEnabled}
-            aria-label="Toggle Touch Controls"
-            title={touchEnabled ? 'Hide Touch Controls' : 'Show Touch Controls'}
+            data-testid="fullscreen-toggle"
+            onClick={() => fullscreen.toggleFullscreen(true)}
+            aria-pressed={fullscreen.isFullscreen}
+            aria-label={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+            title={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold transition sm:px-2.5 sm:py-1.5 ${
-              touchEnabled
+              fullscreen.isFullscreen
                 ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
                 : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:border-slate-600'
             }`}
           >
-            <Gamepad2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Touch</span>
+            {fullscreen.isFullscreen ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden md:inline">
+              {fullscreen.isFullscreen ? 'Exit' : 'Full'}
+            </span>
           </button>
+        )}
 
-          {fullscreen.isSupported && (
-            <button
-              type="button"
-              data-testid="fullscreen-toggle"
-              onClick={() => void fullscreen.toggleFullscreen(true)}
-              aria-pressed={fullscreen.isFullscreen}
-              aria-label={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-              title={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold transition sm:px-2.5 sm:py-1.5 ${
-                fullscreen.isFullscreen
-                  ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
-                  : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:border-slate-600'
-              }`}
-            >
-              {fullscreen.isFullscreen ? (
-                <Minimize2 className="h-3.5 w-3.5" />
-              ) : (
-                <Maximize2 className="h-3.5 w-3.5" />
-              )}
-              <span className="hidden md:inline">
-                {fullscreen.isFullscreen ? 'Exit' : 'Full'}
-              </span>
-            </button>
-          )}
+        <PingBadge connectionState={connectionState} pingMs={pingMs} />
 
-          <PingBadge connectionState={connectionState} pingMs={pingMs} />
-
-          <button
-            type="button"
-            onClick={() => {
-              void fullscreen.exitFullscreen();
-              onLeaveRoom();
-            }}
-            aria-label="Leave Room"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2 py-1 text-xs font-semibold text-slate-200 transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200 sm:px-3 sm:py-1.5"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Leave</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Dismissible Portrait Orientation Hint */}
-      {isNarrowPortrait && !rotateBannerDismissed && (
-        <div
-          data-testid="rotate-banner"
-          className="relative z-30 flex items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-200"
+        <button
+          type="button"
+          onClick={() => {
+            fullscreen.exitFullscreen();
+            onLeaveRoom();
+          }}
+          aria-label="Leave Room"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2 py-1 text-xs font-semibold text-slate-200 transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200 sm:px-3 sm:py-1.5"
         >
-          <div className="flex items-center gap-2">
-            <Smartphone className="h-3.5 w-3.5 shrink-0 rotate-90 text-cyan-300" />
-            <span>Rotate to Landscape for best view</span>
+          <LogOut className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Leave</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const arenaStage = (
+    <div
+      ref={arenaStageRef}
+      className={
+        isEdgeToEdge
+          ? 'absolute inset-0 flex items-center justify-center overflow-hidden bg-[#090d16]'
+          : 'relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl shadow-cyan-950/20'
+      }
+    >
+      <canvas ref={canvasRef} className="block bg-[#060a18]" />
+
+      {/* COUNTDOWN OVERLAY */}
+      {gameState === RoomLifecycleState.COUNTDOWN && (
+        <div className="pointer-events-none absolute inset-0 z-[58] flex flex-col items-center justify-center bg-slate-950/55 backdrop-blur-[2px]">
+          <div className="text-xs font-semibold uppercase tracking-[0.28em] text-cyan-300">
+            Match Starting
           </div>
-          <button
-            type="button"
-            data-testid="dismiss-rotate-banner"
-            onClick={() => setRotateBannerDismissed(true)}
-            aria-label="Dismiss rotate hint"
-            className="rounded p-0.5 text-cyan-300 hover:bg-cyan-400/20"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <div className="mt-2 font-mono text-7xl font-black text-white drop-shadow-[0_0_25px_rgba(0,245,212,0.75)] sm:text-8xl">
+            {Math.max(1, Math.ceil(stateTimer))}
+          </div>
+          <p className="mt-3 px-4 text-center text-xs text-slate-300 sm:text-sm">
+            {touchEnabled
+              ? 'Left thumb to steer · Right button to dash'
+              : 'WASD / Arrows to move · Space / Shift to dash'}
+          </p>
         </div>
       )}
 
-      {/* Compact Mobile Scoreboard Strip (clear of bottom thumb zones) */}
-      <div
-        data-testid="mobile-scoreboard"
-        className="relative z-30 flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:hidden"
-      >
-        {(hudWorld.scores.length > 0 ? hudWorld.scores : players).map((p) => {
-          const color = PLAYER_PALETTE[p.colorIndex % PLAYER_PALETTE.length].fill;
-          const isCarrier = p.id === hudWorld.orbHolderId;
-          return (
-            <div
-              key={p.id}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${
-                isCarrier
-                  ? 'border-rose-500/50 bg-rose-500/15 text-white'
-                  : 'border-slate-800 bg-slate-900/85 text-slate-200'
-              }`}
-            >
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: color }}
-              />
-              <span className="max-w-[84px] truncate font-medium">{p.name}</span>
-              {isCarrier && <Crown className="h-3 w-3 text-amber-400" />}
-              <span className="font-mono font-bold text-cyan-300">{p.score}</span>
+      {/* GAME OVER PODIUM OVERLAY */}
+      {gameState === RoomLifecycleState.GAME_OVER && (
+        <div className="absolute inset-0 z-[70] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-md">
+          <div className="w-full max-w-md rounded-2xl border border-slate-700/80 bg-slate-900/95 p-5 shadow-2xl sm:p-6">
+            <div className="flex items-center justify-center gap-2 text-amber-300">
+              <Trophy className="h-6 w-6 sm:h-7 sm:w-7" />
+              <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
+                Match Complete
+              </h2>
             </div>
-          );
-        })}
-      </div>
+            <p className="mt-1 text-center text-xs text-slate-400">
+              Final Standings — Room #{roomCode}
+            </p>
 
-      {/* Main Arena + Desktop Live Scoreboard */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[1fr_260px]">
-        <div
-          ref={arenaStageRef}
-          className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl shadow-cyan-950/20"
-        >
-          <canvas
-            ref={canvasRef}
-            className="block bg-[#060a18]"
-          />
-
-          {/* COUNTDOWN OVERLAY */}
-          {gameState === RoomLifecycleState.COUNTDOWN && (
-            <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/55 backdrop-blur-[2px]">
-              <div className="text-xs font-semibold uppercase tracking-[0.28em] text-cyan-300">
-                Match Starting
-              </div>
-              <div className="mt-2 font-mono text-7xl font-black text-white drop-shadow-[0_0_25px_rgba(0,245,212,0.75)] sm:text-8xl">
-                {Math.max(1, Math.ceil(stateTimer))}
-              </div>
-              <p className="mt-3 px-4 text-center text-xs text-slate-300 sm:text-sm">
-                {touchEnabled
-                  ? 'Left thumb to steer · Right button to dash'
-                  : 'WASD / Arrows to move · Space / Shift to dash'}
-              </p>
-            </div>
-          )}
-
-          {/* GAME OVER PODIUM OVERLAY */}
-          {gameState === RoomLifecycleState.GAME_OVER && (
-            <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-md">
-              <div className="w-full max-w-md rounded-2xl border border-slate-700/80 bg-slate-900/95 p-5 shadow-2xl sm:p-6">
-                <div className="flex items-center justify-center gap-2 text-amber-300">
-                  <Trophy className="h-6 w-6 sm:h-7 sm:w-7" />
-                  <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
-                    Match Complete
-                  </h2>
-                </div>
-                <p className="mt-1 text-center text-xs text-slate-400">
-                  Final Standings — Room #{roomCode}
-                </p>
-
-                <div className="mt-4 space-y-2 sm:mt-5 sm:space-y-2.5">
-                  {sortedPodium.map((p, idx) => {
-                    const color = PLAYER_PALETTE[p.colorIndex % PLAYER_PALETTE.length].fill;
-                    const rankBadge = idx === 0 ? '1ST' : idx === 1 ? '2ND' : idx === 2 ? '3RD' : `${idx + 1}TH`;
-                    return (
-                      <div
-                        key={p.id}
-                        className={`flex items-center justify-between rounded-xl border px-3.5 py-2 ${
-                          idx === 0
-                            ? 'border-amber-400/50 bg-amber-400/10'
-                            : 'border-slate-800 bg-slate-950/70'
+            <div className="mt-4 space-y-2 sm:mt-5 sm:space-y-2.5">
+              {sortedPodium.map((p, idx) => {
+                const color = PLAYER_PALETTE[p.colorIndex % PLAYER_PALETTE.length].fill;
+                const rankBadge = idx === 0 ? '1ST' : idx === 1 ? '2ND' : idx === 2 ? '3RD' : `${idx + 1}TH`;
+                return (
+                  <div
+                    key={p.id}
+                    className={`flex items-center justify-between rounded-xl border px-3.5 py-2 ${
+                      idx === 0
+                        ? 'border-amber-400/50 bg-amber-400/10'
+                        : 'border-slate-800 bg-slate-950/70'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span
+                        className={`w-8 font-mono text-xs font-bold ${
+                          idx === 0 ? 'text-amber-300' : 'text-slate-400'
                         }`}
                       >
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={`w-8 font-mono text-xs font-bold ${
-                              idx === 0 ? 'text-amber-300' : 'text-slate-400'
-                            }`}
-                          >
-                            {rankBadge}
-                          </span>
-                          <span
-                            className="h-3.5 w-3.5 rounded-full"
-                            style={{ backgroundColor: color, boxShadow: `0 0 10px ${color}` }}
-                          />
-                          <div>
-                            <div className="text-sm font-semibold text-white">
-                              {p.name}
-                              {p.id === playerId && (
-                                <span className="ml-1.5 text-xs text-cyan-400">(You)</span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-slate-400">{p.tags} tags</div>
-                          </div>
+                        {rankBadge}
+                      </span>
+                      <span
+                        className="h-3.5 w-3.5 rounded-full"
+                        style={{ backgroundColor: color, boxShadow: `0 0 10px ${color}` }}
+                      />
+                      <div>
+                        <div className="text-sm font-semibold text-white">
+                          {p.name}
+                          {p.id === playerId && (
+                            <span className="ml-1.5 text-xs text-cyan-400">(You)</span>
+                          )}
                         </div>
-                        <div className="font-mono text-base font-bold text-white">
-                          {p.finalScore} <span className="text-xs font-normal text-slate-400">pts</span>
-                        </div>
+                        <div className="text-[11px] text-slate-400">{p.tags} tags</div>
                       </div>
-                    );
-                  })}
-                </div>
-
-                <div className="mt-5 flex flex-col gap-2 sm:mt-6 sm:gap-2.5">
-                  {isHost ? (
-                    <button
-                      onClick={() => wsClient.returnToLobby()}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:brightness-110"
-                    >
-                      <RotateCcw className="h-4 w-4" />
-                      Play Again (Return to Lobby)
-                    </button>
-                  ) : (
-                    <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-2.5 text-center text-xs text-slate-400">
-                      Waiting for host to start another round...
                     </div>
-                  )}
-                  <button
-                    onClick={onLeaveRoom}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-800/70 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
-                  >
-                    Exit to Hub
-                  </button>
+                    <div className="font-mono text-base font-bold text-white">
+                      {p.finalScore} <span className="text-xs font-normal text-slate-400">pts</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-5 flex flex-col gap-2 sm:mt-6 sm:gap-2.5">
+              {isHost ? (
+                <button
+                  onClick={() => wsClient.returnToLobby()}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:brightness-110"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Play Again (Return to Lobby)
+                </button>
+              ) : (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-2.5 text-center text-xs text-slate-400">
+                  Waiting for host to start another round...
                 </div>
+              )}
+              <button
+                onClick={() => {
+                  fullscreen.exitFullscreen();
+                  onLeaveRoom();
+                }}
+                className="w-full rounded-xl border border-slate-700 bg-slate-800/70 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+              >
+                Exit to Hub
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  if (isEdgeToEdge) {
+    return (
+      <div
+        ref={arenaWrapperRef}
+        onPointerDownCapture={handleFirstTouchFullscreen}
+        className="arena-touch-lock fixed inset-0 z-50 h-dvh w-screen overflow-hidden bg-[#090d16]"
+      >
+        {arenaStage}
+
+        {/* Floating Top HUD over the top edge (does not shrink canvas height) */}
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 z-[60] flex flex-col gap-1.5"
+          style={{
+            paddingTop: 'max(0.4rem, env(safe-area-inset-top))',
+            paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
+            paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
+          }}
+        >
+          {hudControls}
+
+          {/* Narrow portrait scoreboard pills */}
+          <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto sm:hidden">
+            {scoreboardRows.map((p) => {
+              const color = PLAYER_PALETTE[p.colorIndex % PLAYER_PALETTE.length].fill;
+              const isCarrier = p.id === hudWorld.orbHolderId;
+              return (
+                <div
+                  key={p.id}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs backdrop-blur-sm ${
+                    isCarrier
+                      ? 'border-rose-500/50 bg-rose-500/20 text-white'
+                      : 'border-slate-800 bg-slate-900/75 text-slate-200'
+                  }`}
+                >
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+                  <span className="max-w-[76px] truncate font-medium">{p.name}</span>
+                  {isCarrier && <Crown className="h-3 w-3 text-amber-400" />}
+                  <span className="font-mono font-bold text-cyan-300">{p.score}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Dismissible Portrait Orientation Hint */}
+          {isNarrowPortrait && !rotateBannerDismissed && (
+            <div
+              data-testid="rotate-banner"
+              className="pointer-events-auto flex items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/15 px-3 py-1 text-xs text-cyan-200 backdrop-blur-sm"
+            >
+              <div className="flex items-center gap-2">
+                <Smartphone className="h-3.5 w-3.5 shrink-0 rotate-90 text-cyan-300" />
+                <span>Rotate to Landscape for best view</span>
               </div>
+              <button
+                type="button"
+                data-testid="dismiss-rotate-banner"
+                onClick={() => setRotateBannerDismissed(true)}
+                aria-label="Dismiss rotate hint"
+                className="rounded p-0.5 text-cyan-300 hover:bg-cyan-400/20"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
         </div>
+
+        {/* Virtual Joystick & Multi-Touch Action Overlay */}
+        <TouchControls
+          enabled={showTouchOverlay}
+          onDirectionChange={handleTouchDirection}
+          onDashTrigger={handleTouchDash}
+          dashCooldown={hudWorld.dashCooldown}
+          dashCooldownMax={DASH_COOLDOWN_SEC}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={arenaWrapperRef}
+      onPointerDownCapture={handleFirstTouchFullscreen}
+      className="arena-touch-lock mx-auto flex h-dvh w-full max-w-7xl flex-col gap-3 overflow-hidden px-4 py-3"
+    >
+      {hudControls}
+
+      {/* Main Arena + Desktop Live Scoreboard */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[1fr_260px]">
+        {arenaStage}
 
         {/* Desktop Side Scoreboard & Netcode Panel */}
         <aside className="hidden flex-col gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-4 lg:flex">
@@ -681,7 +767,7 @@ export function ArenaDashCanvas({
           </div>
 
           <div className="flex flex-col gap-2">
-            {(hudWorld.scores.length > 0 ? hudWorld.scores : players).map((p, i) => {
+            {scoreboardRows.map((p, i) => {
               const color = PLAYER_PALETTE[p.colorIndex % PLAYER_PALETTE.length].fill;
               const isCarrier = p.id === hudWorld.orbHolderId;
               return (
@@ -736,7 +822,6 @@ export function ArenaDashCanvas({
         dashCooldown={hudWorld.dashCooldown}
         dashCooldownMax={DASH_COOLDOWN_SEC}
       />
-      </div>
     </div>
   );
 }
