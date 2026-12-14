@@ -1,0 +1,832 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Crown, LogOut, RotateCcw, Trophy, Zap } from 'lucide-react';
+import {
+  ARENA_HEIGHT,
+  ARENA_OBSTACLES,
+  ARENA_WIDTH,
+  DASH_COOLDOWN_SEC,
+  FIXED_DT,
+  ORB_RADIUS,
+  PLAYER_PALETTE,
+  PLAYER_RADIUS,
+} from '@shared/arenaPhysics';
+import {
+  GameEventType,
+  PlayerSnapshotFlag,
+  RoomLifecycleState,
+  type GameEvent,
+  type GameSnapshot,
+  type RoomPlayerInfo,
+} from '@shared/protocol';
+import { NetcodeEngine, type InterpolatedWorldState } from '../net/netcodeEngine';
+import { wsClient, type ConnectionState } from '../net/wsClient';
+import { PingBadge } from '../components/PingBadge';
+
+export interface GameCanvasProps {
+  roomCode: string;
+  playerId: number;
+  hostId: number;
+  players: RoomPlayerInfo[];
+  gameState: RoomLifecycleState;
+  stateTimer: number;
+  pingMs: number | null;
+  connectionState: ConnectionState;
+  onLeaveRoom: () => void;
+}
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  radius: number;
+  color: string;
+}
+
+interface ShockRing {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+export function ArenaDashCanvas({
+  roomCode,
+  playerId,
+  hostId,
+  players,
+  gameState,
+  stateTimer,
+  pingMs,
+  connectionState,
+  onLeaveRoom,
+}: GameCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const netcodeRef = useRef<NetcodeEngine>(new NetcodeEngine());
+  const playersRef = useRef<RoomPlayerInfo[]>(players);
+  playersRef.current = players;
+
+  const [hudWorld, setHudWorld] = useState<{
+    timeLeft: number;
+    orbHolderId: number;
+    dashCooldown: number;
+    scores: Array<{ id: number; name: string; colorIndex: number; score: number; tags: number }>;
+    pendingInputs: number;
+  }>({
+    timeLeft: stateTimer,
+    orbHolderId: 0,
+    dashCooldown: 0,
+    scores: [],
+    pendingInputs: 0,
+  });
+
+  // Subscribe to snapshots & events directly for minimal React overhead
+  useEffect(() => {
+    const netcode = netcodeRef.current;
+    netcode.reset();
+
+    const particles: Particle[] = [];
+    const rings: ShockRing[] = [];
+    let shakePower = 0;
+
+    const spawnParticles = (x: number, y: number, color: string, count: number, speed: number) => {
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.6;
+        const spd = speed * (0.45 + Math.random() * 0.85);
+        const life = 0.25 + Math.random() * 0.35;
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * spd,
+          vy: Math.sin(angle) * spd,
+          life,
+          maxLife: life,
+          radius: 2.5 + Math.random() * 3.5,
+          color,
+        });
+      }
+    };
+
+    const spawnRing = (x: number, y: number, color: string, maxRadius: number) => {
+      rings.push({
+        x,
+        y,
+        radius: 14,
+        maxRadius,
+        life: 0.36,
+        maxLife: 0.36,
+        color,
+      });
+    };
+
+    const unsubscribe = wsClient.subscribe({
+      onSnapshot: (snap: GameSnapshot) => {
+        netcode.pushSnapshot(snap, playerId);
+      },
+      onGameEvent: (ev: GameEvent) => {
+        const actorInfo = playersRef.current.find((p) => p.id === ev.actorId);
+        const color = actorInfo
+          ? PLAYER_PALETTE[actorInfo.colorIndex % PLAYER_PALETTE.length].fill
+          : '#00f5d4';
+
+        switch (ev.eventType) {
+          case GameEventType.TAG_TRANSFER:
+            shakePower = Math.max(shakePower, 13);
+            spawnParticles(ev.x, ev.y, '#ff3b5c', 24, 340);
+            spawnRing(ev.x, ev.y, '#ff3b5c', 120);
+            break;
+          case GameEventType.BUMPER_HIT:
+            shakePower = Math.max(shakePower, 6);
+            spawnParticles(ev.x, ev.y, '#ffd166', 12, 240);
+            spawnRing(ev.x, ev.y, '#ffd166', 70);
+            break;
+          case GameEventType.ORB_PICKUP:
+            shakePower = Math.max(shakePower, 8);
+            spawnParticles(ev.x, ev.y, '#ffd166', 18, 280);
+            spawnRing(ev.x, ev.y, color, 95);
+            break;
+          case GameEventType.DASH_START:
+            spawnParticles(ev.x, ev.y, color, 10, 170);
+            break;
+        }
+      },
+    });
+
+    // Keyboard state tracking
+    const keys = {
+      up: false,
+      down: false,
+      left: false,
+      right: false,
+      dashQueued: false,
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      switch (e.code) {
+        case 'KeyW':
+        case 'ArrowUp':
+          keys.up = true;
+          break;
+        case 'KeyS':
+        case 'ArrowDown':
+          keys.down = true;
+          break;
+        case 'KeyA':
+        case 'ArrowLeft':
+          keys.left = true;
+          break;
+        case 'KeyD':
+        case 'ArrowRight':
+          keys.right = true;
+          break;
+        case 'Space':
+        case 'ShiftLeft':
+        case 'ShiftRight':
+          e.preventDefault();
+          if (!e.repeat) keys.dashQueued = true;
+          break;
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      switch (e.code) {
+        case 'KeyW':
+        case 'ArrowUp':
+          keys.up = false;
+          break;
+        case 'KeyS':
+        case 'ArrowDown':
+          keys.down = false;
+          break;
+        case 'KeyA':
+        case 'ArrowLeft':
+          keys.left = false;
+          break;
+        case 'KeyD':
+        case 'ArrowRight':
+          keys.right = false;
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let physicsAccum = 0;
+    let hudSyncAccum = 0;
+
+    const renderFrame = (now: number) => {
+      const frameDt = Math.min(0.1, (now - lastTime) / 1000);
+      lastTime = now;
+
+      const world = netcode.getWorldState(playerId, now);
+      const isPlaying = world?.gameState === RoomLifecycleState.PLAYING;
+
+      // Fixed-timestep 30Hz input + client-side prediction loop
+      physicsAccum += frameDt;
+      while (physicsAccum >= FIXED_DT) {
+        physicsAccum -= FIXED_DT;
+        if (isPlaying) {
+          const dash = keys.dashQueued;
+          keys.dashQueued = false;
+          const input = netcode.applyLocalInput(
+            {
+              up: keys.up,
+              down: keys.down,
+              left: keys.left,
+              right: keys.right,
+              dash,
+            },
+            true
+          );
+          wsClient.sendInput(input);
+        } else {
+          keys.dashQueued = false;
+        }
+      }
+
+      // Update particles, rings, and screen shake
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx * frameDt;
+        p.y += p.vy * frameDt;
+        p.vx *= Math.max(0, 1 - 4 * frameDt);
+        p.vy *= Math.max(0, 1 - 4 * frameDt);
+        p.life -= frameDt;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+
+      for (let i = rings.length - 1; i >= 0; i--) {
+        const r = rings[i];
+        r.life -= frameDt;
+        if (r.life <= 0) rings.splice(i, 1);
+      }
+
+      shakePower = Math.max(0, shakePower - 36 * frameDt);
+
+      // Draw Canvas
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          drawArena(ctx, canvas, world, playersRef.current, particles, rings, shakePower, now);
+        }
+      }
+
+      // Sync React HUD at ~10Hz to keep DOM light
+      hudSyncAccum += frameDt;
+      if (hudSyncAccum >= 0.1 && world) {
+        hudSyncAccum = 0;
+        const local = world.players.find((p) => p.isLocal);
+        const scoreRows = world.players
+          .map((wp) => {
+            const meta = playersRef.current.find((p) => p.id === wp.id);
+            return {
+              id: wp.id,
+              name: meta?.name ?? `Player ${wp.id}`,
+              colorIndex: meta?.colorIndex ?? 0,
+              score: wp.score,
+              tags: meta?.tags ?? 0,
+            };
+          })
+          .sort((a, b) => b.score - a.score);
+
+        setHudWorld({
+          timeLeft: world.stateTimeRemaining,
+          orbHolderId: world.orbHolderId,
+          dashCooldown: local?.dashCooldown ?? 0,
+          scores: scoreRows,
+          pendingInputs: world.pendingInputCount,
+        });
+      }
+
+      rafId = window.requestAnimationFrame(renderFrame);
+    };
+
+    rafId = window.requestAnimationFrame(renderFrame);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      unsubscribe();
+    };
+  }, [playerId]);
+
+  const sortedPodium = useMemo(() => {
+    const scoreById = new Map(hudWorld.scores.map((s) => [s.id, s.score]));
+    return [...players]
+      .map((p) => ({ ...p, finalScore: Math.max(p.score, scoreById.get(p.id) ?? 0) }))
+      .sort((a, b) => b.finalScore - a.finalScore);
+  }, [players, hudWorld.scores]);
+
+  const timeSeconds = Math.ceil(
+    gameState === RoomLifecycleState.PLAYING ? hudWorld.timeLeft : stateTimer
+  );
+  const mins = Math.floor(Math.max(0, timeSeconds) / 60);
+  const secs = Math.max(0, timeSeconds) % 60;
+  const formattedClock = `${mins}:${secs.toString().padStart(2, '0')}`;
+  const dashReadyPct = Math.max(
+    0,
+    Math.min(100, ((DASH_COOLDOWN_SEC - hudWorld.dashCooldown) / DASH_COOLDOWN_SEC) * 100)
+  );
+  const isHost = playerId === hostId;
+  const carrierName = players.find((p) => p.id === hudWorld.orbHolderId)?.name;
+
+  return (
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-4">
+      {/* Top HUD Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/75 px-4 py-3 backdrop-blur">
+        <div className="flex items-center gap-3">
+          <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 font-mono text-sm font-bold text-cyan-300">
+            #{roomCode}
+          </div>
+          <div>
+            <div className="text-sm font-bold text-white">Arena Dash</div>
+            <div className="text-xs text-slate-400">
+              {carrierName ? (
+                <span>
+                  Orb Carrier: <strong className="text-rose-400">{carrierName}</strong>
+                </span>
+              ) : (
+                'Grab the center Energy Orb!'
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Center Match Clock */}
+        <div className="flex items-center gap-4">
+          <div
+            className={`rounded-xl border px-4 py-1.5 font-mono text-2xl font-bold tracking-wider ${
+              gameState === RoomLifecycleState.PLAYING && timeSeconds <= 10
+                ? 'animate-pulse border-rose-500/50 bg-rose-500/15 text-rose-300'
+                : 'border-slate-700 bg-slate-950/80 text-white'
+            }`}
+          >
+            {formattedClock}
+          </div>
+
+          {/* Dash Meter */}
+          <div className="hidden w-36 flex-col gap-1 sm:flex">
+            <div className="flex items-center justify-between text-[11px] font-medium text-slate-300">
+              <span className="flex items-center gap-1">
+                <Zap className="h-3 w-3 text-cyan-400" />
+                DASH
+              </span>
+              <span className="font-mono text-cyan-300">
+                {hudWorld.dashCooldown <= 0.05 ? 'READY' : `${hudWorld.dashCooldown.toFixed(1)}s`}
+              </span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-75"
+                style={{ width: `${dashReadyPct}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <PingBadge connectionState={connectionState} pingMs={pingMs} />
+          <button
+            onClick={onLeaveRoom}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Leave
+          </button>
+        </div>
+      </div>
+
+      {/* Main Arena + Live Scoreboard */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_260px]">
+        <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl shadow-cyan-950/20">
+          <canvas
+            ref={canvasRef}
+            className="block aspect-[1200/760] w-full bg-[#060a18]"
+          />
+
+          {/* COUNTDOWN OVERLAY */}
+          {gameState === RoomLifecycleState.COUNTDOWN && (
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-slate-950/55 backdrop-blur-[2px]">
+              <div className="text-xs font-semibold uppercase tracking-[0.28em] text-cyan-300">
+                Match Starting
+              </div>
+              <div className="mt-2 font-mono text-8xl font-black text-white drop-shadow-[0_0_25px_rgba(0,245,212,0.75)]">
+                {Math.max(1, Math.ceil(stateTimer))}
+              </div>
+              <p className="mt-3 text-sm text-slate-300">
+                WASD / Arrows to move · Space / Shift to dash
+              </p>
+            </div>
+          )}
+
+          {/* GAME OVER PODIUM OVERLAY */}
+          {gameState === RoomLifecycleState.GAME_OVER && (
+            <div className="absolute inset-0 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-md">
+              <div className="w-full max-w-md rounded-2xl border border-slate-700/80 bg-slate-900/95 p-6 shadow-2xl">
+                <div className="flex items-center justify-center gap-2 text-amber-300">
+                  <Trophy className="h-7 w-7" />
+                  <h2 className="text-2xl font-bold tracking-tight text-white">Match Complete</h2>
+                </div>
+                <p className="mt-1 text-center text-xs text-slate-400">
+                  Final Standings — Room #{roomCode}
+                </p>
+
+                <div className="mt-5 space-y-2.5">
+                  {sortedPodium.map((p, idx) => {
+                    const color = PLAYER_PALETTE[p.colorIndex % PLAYER_PALETTE.length].fill;
+                    const rankBadge = idx === 0 ? '1ST' : idx === 1 ? '2ND' : idx === 2 ? '3RD' : `${idx + 1}TH`;
+                    return (
+                      <div
+                        key={p.id}
+                        className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 ${
+                          idx === 0
+                            ? 'border-amber-400/50 bg-amber-400/10'
+                            : 'border-slate-800 bg-slate-950/70'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <span
+                            className={`w-8 font-mono text-xs font-bold ${
+                              idx === 0 ? 'text-amber-300' : 'text-slate-400'
+                            }`}
+                          >
+                            {rankBadge}
+                          </span>
+                          <span
+                            className="h-3.5 w-3.5 rounded-full"
+                            style={{ backgroundColor: color, boxShadow: `0 0 10px ${color}` }}
+                          />
+                          <div>
+                            <div className="text-sm font-semibold text-white">
+                              {p.name}
+                              {p.id === playerId && (
+                                <span className="ml-1.5 text-xs text-cyan-400">(You)</span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400">{p.tags} tags</div>
+                          </div>
+                        </div>
+                        <div className="font-mono text-base font-bold text-white">
+                          {p.finalScore} <span className="text-xs font-normal text-slate-400">pts</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-6 flex flex-col gap-2.5">
+                  {isHost ? (
+                    <button
+                      onClick={() => wsClient.returnToLobby()}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:brightness-110"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                      Play Again (Return to Lobby)
+                    </button>
+                  ) : (
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-2.5 text-center text-xs text-slate-400">
+                      Waiting for host to start another round...
+                    </div>
+                  )}
+                  <button
+                    onClick={onLeaveRoom}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-800/70 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+                  >
+                    Exit to Hub
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Side Scoreboard & Netcode Panel */}
+        <aside className="flex flex-col gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Live Scoreboard
+            </h3>
+            <span className="font-mono text-[11px] text-slate-500">
+              {players.length} Players
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {(hudWorld.scores.length > 0 ? hudWorld.scores : players).map((p, i) => {
+              const color = PLAYER_PALETTE[p.colorIndex % PLAYER_PALETTE.length].fill;
+              const isCarrier = p.id === hudWorld.orbHolderId;
+              return (
+                <div
+                  key={p.id}
+                  className={`flex items-center justify-between rounded-xl border px-3 py-2 ${
+                    isCarrier
+                      ? 'border-rose-500/50 bg-rose-500/10'
+                      : 'border-slate-800/90 bg-slate-950/70'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="font-mono text-xs text-slate-500">{i + 1}</span>
+                    <span
+                      className="h-3 w-3 shrink-0 rounded-full"
+                      style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}` }}
+                    />
+                    <span className="truncate text-sm font-semibold text-slate-100">
+                      {p.name}
+                    </span>
+                    {isCarrier && <Crown className="h-3.5 w-3.5 shrink-0 text-amber-400" />}
+                  </div>
+                  <span className="font-mono text-sm font-bold text-white">{p.score}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mt-auto space-y-2 rounded-xl border border-slate-800/80 bg-slate-950/70 p-3 text-xs text-slate-400">
+            <div className="font-semibold text-slate-200">How to Win</div>
+            <p>
+              Grab the golden <span className="text-amber-300">Energy Orb</span> to earn{' '}
+              <strong className="text-slate-200">+12 pts/sec</strong>.
+            </p>
+            <p>
+              Bump or <strong className="text-cyan-300">Dash</strong> into the glowing{' '}
+              <span className="text-rose-400">IT</span> carrier to steal the orb for{' '}
+              <strong className="text-slate-200">+25 pts</strong>!
+            </p>
+            <div className="border-t border-slate-800 pt-2 font-mono text-[10px] text-slate-500">
+              30Hz Auth · 20Hz Binary Snap · CSP + 80ms Interp
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function drawArena(
+  ctx: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  world: InterpolatedWorldState | null,
+  playerMeta: RoomPlayerInfo[],
+  particles: Particle[],
+  rings: ShockRing[],
+  shakePower: number,
+  now: number
+): void {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const targetW = Math.round(ARENA_WIDTH * dpr);
+  const targetH = Math.round(ARENA_HEIGHT * dpr);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+
+  ctx.save();
+  ctx.scale(dpr, dpr);
+
+  // Apply decaying screen shake
+  if (shakePower > 0.2) {
+    const sx = (Math.random() - 0.5) * shakePower * 2;
+    const sy = (Math.random() - 0.5) * shakePower * 2;
+    ctx.translate(sx, sy);
+  }
+
+  // Background
+  ctx.fillStyle = '#060a18';
+  ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+
+  // Subtle tactical cyber-grid
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.07)';
+  ctx.lineWidth = 1;
+  const gridStep = 60;
+  ctx.beginPath();
+  for (let x = gridStep; x < ARENA_WIDTH; x += gridStep) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, ARENA_HEIGHT);
+  }
+  for (let y = gridStep; y < ARENA_HEIGHT; y += gridStep) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(ARENA_WIDTH, y);
+  }
+  ctx.stroke();
+
+  // Center Orb Pedestal Zone
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 209, 102, 0.16)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 8]);
+  ctx.beginPath();
+  ctx.arc(ARENA_WIDTH / 2, ARENA_HEIGHT / 2, 64, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Arena Border Glow
+  ctx.strokeStyle = 'rgba(0, 245, 212, 0.45)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, ARENA_WIDTH - 4, ARENA_HEIGHT - 4);
+
+  // Obstacles (Neon Bumpers & Walls)
+  for (const obs of ARENA_OBSTACLES) {
+    if (obs.shape === 'circle' && obs.r !== undefined) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, obs.r, 0, Math.PI * 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = obs.isBumper ? '#f72585' : '#38bdf8';
+      ctx.shadowColor = obs.isBumper ? '#f72585' : '#38bdf8';
+      ctx.shadowBlur = 16;
+      ctx.stroke();
+
+      // Inner bumper ring
+      ctx.shadowBlur = 0;
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, obs.r * 0.55, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(247, 37, 133, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    } else if (obs.shape === 'rect' && obs.w !== undefined && obs.h !== undefined) {
+      ctx.save();
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = 'rgba(56, 189, 248, 0.45)';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.roundRect(obs.x, obs.y, obs.w, obs.h, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Shockwave rings
+  for (const r of rings) {
+    const t = 1 - r.life / r.maxLife;
+    const currR = r.radius + (r.maxRadius - r.radius) * t;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, r.life / r.maxLife) * 0.85;
+    ctx.strokeStyle = r.color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, currR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Unheld Energy Orb on floor
+  if (world && world.orbHolderId === 0) {
+    const pulse = 1 + Math.sin(now * 0.008) * 0.14;
+    ctx.save();
+    ctx.shadowColor = '#ffd166';
+    ctx.shadowBlur = 24;
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.arc(world.orbX, world.orbY, ORB_RADIUS * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(world.orbX, world.orbY, ORB_RADIUS * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Players
+  if (world) {
+    for (const p of world.players) {
+      const meta = playerMeta.find((m) => m.id === p.id);
+      const palette = PLAYER_PALETTE[(meta?.colorIndex ?? 0) % PLAYER_PALETTE.length];
+      const isCarrier = (p.flags & PlayerSnapshotFlag.ORB_CARRIER) !== 0;
+      const isDashing = (p.flags & PlayerSnapshotFlag.DASHING) !== 0;
+      const hasShield = (p.flags & PlayerSnapshotFlag.TAG_SHIELD) !== 0;
+
+      // Glowing red "IT" ring on orb carrier
+      if (isCarrier) {
+        const carrierPulse = 1 + Math.sin(now * 0.012) * 0.1;
+        ctx.save();
+        ctx.strokeStyle = '#ff3b5c';
+        ctx.shadowColor = '#ff3b5c';
+        ctx.shadowBlur = 22;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, (PLAYER_RADIUS + 11) * carrierPulse, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Brief tag shield ring
+      if (hasShield) {
+        ctx.save();
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, PLAYER_RADIUS + 16, now * 0.004, now * 0.004 + Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Dash motion trail
+      if (isDashing) {
+        ctx.save();
+        ctx.globalAlpha = 0.35;
+        ctx.fillStyle = palette.fill;
+        ctx.beginPath();
+        ctx.arc(p.x - p.vx * 0.025, p.y - p.vy * 0.025, PLAYER_RADIUS * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Bumper disc body
+      ctx.save();
+      ctx.shadowColor = palette.fill;
+      ctx.shadowBlur = isDashing ? 24 : 14;
+      ctx.fillStyle = palette.fill;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, PLAYER_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Inner dark core for crisp bumper look
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#0b1224';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, PLAYER_RADIUS * 0.56, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Carrier golden orb center
+      if (isCarrier) {
+        ctx.fillStyle = '#ffd166';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Local player ring & dash cooldown arc
+      if (p.isLocal) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, PLAYER_RADIUS + 4, 0, Math.PI * 2);
+        ctx.stroke();
+
+        if (p.dashCooldown > 0) {
+          const pct = Math.max(0, 1 - p.dashCooldown / DASH_COOLDOWN_SEC);
+          ctx.strokeStyle = '#00f5d4';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(
+            p.x,
+            p.y,
+            PLAYER_RADIUS + 8,
+            -Math.PI / 2,
+            -Math.PI / 2 + Math.PI * 2 * pct
+          );
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+
+      // Nameplate
+      ctx.save();
+      ctx.font = '600 12px "Space Grotesk", sans-serif';
+      ctx.textAlign = 'center';
+      const label = meta?.name ?? `P${p.id}`;
+      const textWidth = ctx.measureText(label).width;
+      const boxW = textWidth + 14;
+      const boxY = p.y - PLAYER_RADIUS - 26;
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+      ctx.beginPath();
+      ctx.roundRect(p.x - boxW / 2, boxY, boxW, 18, 6);
+      ctx.fill();
+      ctx.fillStyle = p.isLocal ? '#00f5d4' : '#f1f5f9';
+      ctx.fillText(label, p.x, boxY + 13);
+      ctx.restore();
+    }
+  }
+
+  // Particles
+  for (const pt of particles) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+    ctx.fillStyle = pt.color;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, pt.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}

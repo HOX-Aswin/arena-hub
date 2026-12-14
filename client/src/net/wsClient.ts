@@ -1,0 +1,220 @@
+import {
+  decodeError,
+  decodeGameEvent,
+  decodePong,
+  decodeRoomPlayers,
+  decodeSnapshot,
+  decodeWelcome,
+  encodeCreateRoom,
+  encodeInput,
+  encodeJoinRoom,
+  encodePing,
+  encodeSimpleCommand,
+  getPacketType,
+  PacketType,
+  type ErrorMessage,
+  type GameEvent,
+  type GameSnapshot,
+  type InputState,
+  type RoomPlayersMessage,
+  type WelcomeMessage,
+} from '@shared/protocol';
+import { getWsUrl } from '../config/env';
+
+export type ConnectionState = 'connecting' | 'connected' | 'disconnected';
+
+export interface WsClientListeners {
+  onConnectionChange?: (state: ConnectionState) => void;
+  onPingUpdate?: (pingMs: number) => void;
+  onWelcome?: (msg: WelcomeMessage) => void;
+  onRoomPlayers?: (msg: RoomPlayersMessage) => void;
+  onSnapshot?: (snap: GameSnapshot) => void;
+  onGameEvent?: (ev: GameEvent) => void;
+  onError?: (err: ErrorMessage) => void;
+}
+
+class WsClient {
+  private ws: WebSocket | null = null;
+  private pingTimer: number | null = null;
+  private reconnectTimer: number | null = null;
+  private connectionState: ConnectionState = 'disconnected';
+  private smoothedPingMs: number | null = null;
+  private listeners = new Set<WsClientListeners>();
+  private intentionallyClosed = false;
+
+  public connect(): void {
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+
+    this.intentionallyClosed = false;
+    this.setConnectionState('connecting');
+
+    const wsUrl = getWsUrl();
+
+    const ws = new WebSocket(wsUrl);
+    ws.binaryType = 'arraybuffer';
+    this.ws = ws;
+
+    ws.onopen = () => {
+      this.setConnectionState('connected');
+      this.sendPing();
+      this.startPingLoop();
+    };
+
+    ws.onmessage = (event) => {
+      if (!(event.data instanceof ArrayBuffer)) return;
+      this.handleBinaryPacket(event.data);
+    };
+
+    ws.onclose = () => {
+      this.stopPingLoop();
+      this.ws = null;
+      this.setConnectionState('disconnected');
+      if (!this.intentionallyClosed) {
+        this.scheduleReconnect();
+      }
+    };
+
+    ws.onerror = () => {
+      // onclose fires right after onerror
+    };
+  }
+
+  public disconnect(): void {
+    this.intentionallyClosed = true;
+    this.stopPingLoop();
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      this.ws.close();
+      this.ws = null;
+    }
+    this.setConnectionState('disconnected');
+  }
+
+  public subscribe(listener: WsClientListeners): () => void {
+    this.listeners.add(listener);
+    listener.onConnectionChange?.(this.connectionState);
+    if (this.smoothedPingMs !== null) {
+      listener.onPingUpdate?.(Math.round(this.smoothedPingMs));
+    }
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public getConnectionState(): ConnectionState {
+    return this.connectionState;
+  }
+
+  public getPingMs(): number | null {
+    return this.smoothedPingMs !== null ? Math.round(this.smoothedPingMs) : null;
+  }
+
+  public createRoom(gameId: string, playerName: string): void {
+    this.sendBinary(encodeCreateRoom(gameId, playerName));
+  }
+
+  public joinRoom(roomCode: string, playerName: string): void {
+    this.sendBinary(encodeJoinRoom(roomCode, playerName));
+  }
+
+  public sendInput(input: InputState): void {
+    this.sendBinary(encodeInput(input));
+  }
+
+  public startMatch(): void {
+    this.sendBinary(encodeSimpleCommand(PacketType.C_START_MATCH));
+  }
+
+  public returnToLobby(): void {
+    this.sendBinary(encodeSimpleCommand(PacketType.C_RETURN_TO_LOBBY));
+  }
+
+  public leaveRoom(): void {
+    this.sendBinary(encodeSimpleCommand(PacketType.C_LEAVE_ROOM));
+  }
+
+  private sendPing(): void {
+    this.sendBinary(encodePing(performance.now()));
+  }
+
+  private sendBinary(buf: ArrayBuffer): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(buf);
+    }
+  }
+
+  private handleBinaryPacket(buf: ArrayBuffer): void {
+    const type = getPacketType(buf);
+    switch (type) {
+      case PacketType.S_PONG: {
+        const { clientTimestamp } = decodePong(buf);
+        const rtt = Math.max(0, performance.now() - clientTimestamp);
+        this.smoothedPingMs =
+          this.smoothedPingMs === null ? rtt : this.smoothedPingMs * 0.7 + rtt * 0.3;
+        const rounded = Math.round(this.smoothedPingMs);
+        for (const l of this.listeners) l.onPingUpdate?.(rounded);
+        break;
+      }
+      case PacketType.S_WELCOME: {
+        const msg = decodeWelcome(buf);
+        for (const l of this.listeners) l.onWelcome?.(msg);
+        break;
+      }
+      case PacketType.S_ROOM_PLAYERS: {
+        const msg = decodeRoomPlayers(buf);
+        for (const l of this.listeners) l.onRoomPlayers?.(msg);
+        break;
+      }
+      case PacketType.S_SNAPSHOT: {
+        const snap = decodeSnapshot(buf);
+        for (const l of this.listeners) l.onSnapshot?.(snap);
+        break;
+      }
+      case PacketType.S_GAME_EVENT: {
+        const ev = decodeGameEvent(buf);
+        for (const l of this.listeners) l.onGameEvent?.(ev);
+        break;
+      }
+      case PacketType.S_ERROR: {
+        const err = decodeError(buf);
+        for (const l of this.listeners) l.onError?.(err);
+        break;
+      }
+    }
+  }
+
+  private setConnectionState(next: ConnectionState): void {
+    if (this.connectionState === next) return;
+    this.connectionState = next;
+    for (const l of this.listeners) l.onConnectionChange?.(next);
+  }
+
+  private startPingLoop(): void {
+    this.stopPingLoop();
+    this.pingTimer = window.setInterval(() => {
+      this.sendPing();
+    }, 1500);
+  }
+
+  private stopPingLoop(): void {
+    if (this.pingTimer !== null) {
+      window.clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer !== null) return;
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, 1500);
+  }
+}
+
+export const wsClient = new WsClient();
