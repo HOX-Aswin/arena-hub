@@ -235,7 +235,13 @@ export function TouchControls({
       >
         {/* Subtle bottom-left anchor hint when idle */}
         {!joystick.active && (
-          <div className="pointer-events-none absolute bottom-6 left-6 flex h-24 w-24 items-center justify-center rounded-full border border-dashed border-cyan-400/30 bg-slate-950/25 backdrop-blur-[1px]">
+          <div
+            className="pointer-events-none absolute flex h-24 w-24 items-center justify-center rounded-full border border-dashed border-cyan-400/30 bg-slate-950/25 backdrop-blur-[1px]"
+            style={{
+              bottom: 'max(1.25rem, calc(env(safe-area-inset-bottom) + 0.75rem))',
+              left: 'max(1.25rem, calc(env(safe-area-inset-left) + 0.75rem))',
+            }}
+          >
             <div className="flex h-10 w-10 items-center justify-center rounded-full border border-cyan-400/40 bg-cyan-400/10 text-[9px] font-bold tracking-widest text-cyan-300/80">
               MOVE
             </div>
@@ -268,7 +274,13 @@ export function TouchControls({
       </div>
 
       {/* Right Side: Ergonomic Multi-Touch Action Buttons */}
-      <div className="pointer-events-none absolute bottom-6 right-6 flex items-end gap-3">
+      <div
+        className="pointer-events-none absolute flex items-end gap-3"
+        style={{
+          bottom: 'max(1.25rem, calc(env(safe-area-inset-bottom) + 0.75rem))',
+          right: 'max(1.25rem, calc(env(safe-area-inset-right) + 0.75rem))',
+        }}
+      >
         {extraActions?.map((action) => (
           <button
             key={action.id}

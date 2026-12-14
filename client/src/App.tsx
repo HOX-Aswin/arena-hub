@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { RoomLifecycleState, type RoomPlayerInfo } from '@shared/protocol';
 import { LobbyView } from './components/LobbyView';
 import { WaitingRoom } from './components/WaitingRoom';
+import { detectTouchDevice } from './components/TouchControls';
 import { getGameComponent } from './games/registry';
+import { useFullscreen } from './hooks/useFullscreen';
 import { wsClient, type ConnectionState } from './net/wsClient';
 
 interface ActiveRoomState {
@@ -41,6 +43,9 @@ export function App() {
   const [pingMs, setPingMs] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [room, setRoom] = useState<ActiveRoomState | null>(null);
+
+  const appContainerRef = useRef<HTMLDivElement | null>(null);
+  const fullscreen = useFullscreen(appContainerRef);
 
   const pendingAutoJoinRef = useRef<string>(initialHashCode);
   const playerNameRef = useRef<string>(playerName);
@@ -151,6 +156,7 @@ export function App() {
   };
 
   const handleLeaveRoom = () => {
+    void fullscreen.exitFullscreen();
     wsClient.leaveRoom();
     setRoom(null);
     setErrorMsg(null);
@@ -159,8 +165,10 @@ export function App() {
     }
   };
 
+  let content = null;
+
   if (!room) {
-    return (
+    content = (
       <LobbyView
         playerName={playerName}
         onPlayerNameChange={handlePlayerNameChange}
@@ -175,10 +183,8 @@ export function App() {
         errorMsg={errorMsg}
       />
     );
-  }
-
-  if (room.state === RoomLifecycleState.LOBBY) {
-    return (
+  } else if (room.state === RoomLifecycleState.LOBBY) {
+    content = (
       <WaitingRoom
         roomCode={room.roomCode}
         gameId={room.gameId}
@@ -190,40 +196,50 @@ export function App() {
         errorMsg={errorMsg}
         onStartMatch={() => {
           setErrorMsg(null);
+          if (detectTouchDevice()) {
+            void fullscreen.enterFullscreen(true);
+          }
           wsClient.startMatch();
         }}
         onLeaveRoom={handleLeaveRoom}
       />
     );
-  }
-
-  const GameCanvas = getGameComponent(room.gameId);
-  if (!GameCanvas) {
-    return (
-      <div className="mx-auto max-w-xl px-4 py-16 text-center">
-        <p className="text-rose-300">No client renderer registered for game "{room.gameId}".</p>
-        <button
-          onClick={handleLeaveRoom}
-          className="mt-4 rounded-xl bg-slate-800 px-4 py-2 text-sm text-white"
-        >
-          Return to Hub
-        </button>
-      </div>
-    );
+  } else {
+    const GameCanvas = getGameComponent(room.gameId);
+    if (!GameCanvas) {
+      content = (
+        <div className="mx-auto max-w-xl px-4 py-16 text-center">
+          <p className="text-rose-300">No client renderer registered for game "{room.gameId}".</p>
+          <button
+            onClick={handleLeaveRoom}
+            className="mt-4 rounded-xl bg-slate-800 px-4 py-2 text-sm text-white"
+          >
+            Return to Hub
+          </button>
+        </div>
+      );
+    } else {
+      content = (
+        <GameCanvas
+          roomCode={room.roomCode}
+          playerId={room.playerId}
+          hostId={room.hostId}
+          players={room.players}
+          gameState={room.state}
+          stateTimer={room.stateTimer}
+          pingMs={pingMs}
+          connectionState={connectionState}
+          onLeaveRoom={handleLeaveRoom}
+          fullscreen={fullscreen}
+        />
+      );
+    }
   }
 
   return (
-    <GameCanvas
-      roomCode={room.roomCode}
-      playerId={room.playerId}
-      hostId={room.hostId}
-      players={room.players}
-      gameState={room.state}
-      stateTimer={room.stateTimer}
-      pingMs={pingMs}
-      connectionState={connectionState}
-      onLeaveRoom={handleLeaveRoom}
-    />
+    <div ref={appContainerRef} className="min-h-dvh w-full bg-[#050814]">
+      {content}
+    </div>
   );
 }
 

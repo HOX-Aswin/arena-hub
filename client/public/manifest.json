@@ -1,0 +1,11 @@
+{
+  "name": "ArenaHub — Multiplayer Gaming",
+  "short_name": "ArenaHub",
+  "description": "Low-latency multiplayer web gaming hub featuring Arena Dash.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#050814",
+  "theme_color": "#050814",
+  "icons": []
+}

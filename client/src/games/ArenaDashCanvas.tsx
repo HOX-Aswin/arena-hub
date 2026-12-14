@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Crown, Gamepad2, LogOut, RotateCcw, Smartphone, Trophy, X, Zap } from 'lucide-react';
+import {
+  Crown,
+  Gamepad2,
+  LogOut,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  Smartphone,
+  Trophy,
+  X,
+  Zap,
+} from 'lucide-react';
 import {
   ARENA_HEIGHT,
   ARENA_OBSTACLES,
@@ -23,6 +34,7 @@ import { UnifiedInputManager, type DirectionalFlags } from '../net/inputManager'
 import { wsClient, type ConnectionState } from '../net/wsClient';
 import { PingBadge } from '../components/PingBadge';
 import { TouchControls, detectTouchDevice } from '../components/TouchControls';
+import { useFullscreen, type FullscreenControls } from '../hooks/useFullscreen';
 
 export interface GameCanvasProps {
   roomCode: string;
@@ -34,6 +46,7 @@ export interface GameCanvasProps {
   pingMs: number | null;
   connectionState: ConnectionState;
   onLeaveRoom: () => void;
+  fullscreen?: FullscreenControls;
 }
 
 interface Particle {
@@ -67,8 +80,13 @@ export function ArenaDashCanvas({
   pingMs,
   connectionState,
   onLeaveRoom,
+  fullscreen: parentFullscreen,
 }: GameCanvasProps) {
+  const arenaWrapperRef = useRef<HTMLDivElement | null>(null);
+  const arenaStageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const localFullscreen = useFullscreen(arenaWrapperRef);
+  const fullscreen = parentFullscreen ?? localFullscreen;
   const netcodeRef = useRef<NetcodeEngine>(new NetcodeEngine());
   const inputManagerRef = useRef<UnifiedInputManager>(new UnifiedInputManager());
   const playersRef = useRef<RoomPlayerInfo[]>(players);
@@ -105,6 +123,38 @@ export function ArenaDashCanvas({
       window.removeEventListener('resize', updateOrientation);
       window.removeEventListener('orientationchange', updateOrientation);
     };
+  }, []);
+
+  // Resize canvas smoothly whenever fullscreen or device orientation changes
+  useEffect(() => {
+    const stage = arenaStageRef.current;
+    const canvas = canvasRef.current;
+    if (!stage || !canvas) return;
+
+    const updateCanvasSize = (availW: number, availH: number) => {
+      if (availW <= 0 || availH <= 0) return;
+      const aspect = ARENA_WIDTH / ARENA_HEIGHT;
+      let displayW = availW;
+      let displayH = availW / aspect;
+      if (displayH > availH) {
+        displayH = availH;
+        displayW = availH * aspect;
+      }
+      canvas.style.width = `${Math.floor(displayW)}px`;
+      canvas.style.height = `${Math.floor(displayH)}px`;
+    };
+
+    const rect = stage.getBoundingClientRect();
+    updateCanvasSize(rect.width, rect.height);
+
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        updateCanvasSize(entry.contentRect.width, entry.contentRect.height);
+      }
+    });
+    observer.observe(stage);
+
+    return () => observer.disconnect();
   }, []);
 
   const [hudWorld, setHudWorld] = useState<{
@@ -334,9 +384,19 @@ export function ArenaDashCanvas({
   const showTouchOverlay = touchEnabled && gameState !== RoomLifecycleState.GAME_OVER;
 
   return (
-    <div className="arena-touch-lock relative mx-auto flex min-h-dvh w-full max-w-7xl flex-col gap-2 px-2 py-2 sm:gap-3 sm:px-4 sm:py-3">
-      {/* Top HUD Bar */}
-      <div className="relative z-30 flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/80 px-2.5 py-1.5 backdrop-blur sm:rounded-2xl sm:px-4 sm:py-2.5">
+    <div
+      ref={arenaWrapperRef}
+      className="arena-touch-lock fixed inset-0 h-dvh w-screen overflow-hidden bg-[#050814]"
+      style={{
+        paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
+        paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
+        paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
+      }}
+    >
+      <div className="mx-auto flex h-full w-full max-w-7xl flex-col gap-2 sm:gap-3">
+        {/* Top HUD Bar */}
+        <div className="relative z-30 flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/80 px-2.5 py-1.5 backdrop-blur sm:rounded-2xl sm:px-4 sm:py-2.5">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <div className="shrink-0 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-xs font-bold text-cyan-300 sm:px-3 sm:py-1 sm:text-sm">
             #{roomCode}
@@ -405,11 +465,39 @@ export function ArenaDashCanvas({
             <span className="hidden sm:inline">Touch</span>
           </button>
 
+          {fullscreen.isSupported && (
+            <button
+              type="button"
+              data-testid="fullscreen-toggle"
+              onClick={() => void fullscreen.toggleFullscreen(true)}
+              aria-pressed={fullscreen.isFullscreen}
+              aria-label={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+              title={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold transition sm:px-2.5 sm:py-1.5 ${
+                fullscreen.isFullscreen
+                  ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
+                  : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:border-slate-600'
+              }`}
+            >
+              {fullscreen.isFullscreen ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden md:inline">
+                {fullscreen.isFullscreen ? 'Exit' : 'Full'}
+              </span>
+            </button>
+          )}
+
           <PingBadge connectionState={connectionState} pingMs={pingMs} />
 
           <button
             type="button"
-            onClick={onLeaveRoom}
+            onClick={() => {
+              void fullscreen.exitFullscreen();
+              onLeaveRoom();
+            }}
             aria-label="Leave Room"
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2 py-1 text-xs font-semibold text-slate-200 transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200 sm:px-3 sm:py-1.5"
           >
@@ -472,10 +560,13 @@ export function ArenaDashCanvas({
 
       {/* Main Arena + Desktop Live Scoreboard */}
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[1fr_260px]">
-        <div className="relative flex items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl shadow-cyan-950/20">
+        <div
+          ref={arenaStageRef}
+          className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl shadow-cyan-950/20"
+        >
           <canvas
             ref={canvasRef}
-            className="block aspect-[1200/760] max-h-[calc(100dvh-118px)] w-auto max-w-full bg-[#060a18] lg:max-h-none lg:w-full"
+            className="block bg-[#060a18]"
           />
 
           {/* COUNTDOWN OVERLAY */}
@@ -645,6 +736,7 @@ export function ArenaDashCanvas({
         dashCooldown={hudWorld.dashCooldown}
         dashCooldownMax={DASH_COOLDOWN_SEC}
       />
+      </div>
     </div>
   );
 }
