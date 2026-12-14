@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Crown, LogOut, RotateCcw, Trophy, Zap } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Crown, Gamepad2, LogOut, RotateCcw, Smartphone, Trophy, X, Zap } from 'lucide-react';
 import {
   ARENA_HEIGHT,
   ARENA_OBSTACLES,
@@ -19,8 +19,10 @@ import {
   type RoomPlayerInfo,
 } from '@shared/protocol';
 import { NetcodeEngine, type InterpolatedWorldState } from '../net/netcodeEngine';
+import { UnifiedInputManager, type DirectionalFlags } from '../net/inputManager';
 import { wsClient, type ConnectionState } from '../net/wsClient';
 import { PingBadge } from '../components/PingBadge';
+import { TouchControls, detectTouchDevice } from '../components/TouchControls';
 
 export interface GameCanvasProps {
   roomCode: string;
@@ -68,8 +70,42 @@ export function ArenaDashCanvas({
 }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const netcodeRef = useRef<NetcodeEngine>(new NetcodeEngine());
+  const inputManagerRef = useRef<UnifiedInputManager>(new UnifiedInputManager());
   const playersRef = useRef<RoomPlayerInfo[]>(players);
   playersRef.current = players;
+
+  const [touchEnabled, setTouchEnabled] = useState<boolean>(() => detectTouchDevice());
+  const [isNarrowPortrait, setIsNarrowPortrait] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 && window.innerHeight > window.innerWidth : false
+  );
+  const [rotateBannerDismissed, setRotateBannerDismissed] = useState<boolean>(false);
+
+  const handleTouchDirection = useCallback((dir: DirectionalFlags) => {
+    inputManagerRef.current.setTouchDirection(dir);
+  }, []);
+
+  const handleTouchDash = useCallback(() => {
+    inputManagerRef.current.triggerDash();
+  }, []);
+
+  // Lock page gestures / pull-to-refresh while Arena is active & track orientation
+  useEffect(() => {
+    document.documentElement.classList.add('arena-touch-lock');
+    document.body.classList.add('arena-touch-lock');
+
+    const updateOrientation = () => {
+      setIsNarrowPortrait(window.innerWidth < 640 && window.innerHeight > window.innerWidth);
+    };
+    window.addEventListener('resize', updateOrientation);
+    window.addEventListener('orientationchange', updateOrientation);
+
+    return () => {
+      document.documentElement.classList.remove('arena-touch-lock');
+      document.body.classList.remove('arena-touch-lock');
+      window.removeEventListener('resize', updateOrientation);
+      window.removeEventListener('orientationchange', updateOrientation);
+    };
+  }, []);
 
   const [hudWorld, setHudWorld] = useState<{
     timeLeft: number;
@@ -157,66 +193,28 @@ export function ArenaDashCanvas({
       },
     });
 
-    // Keyboard state tracking
-    const keys = {
-      up: false,
-      down: false,
-      left: false,
-      right: false,
-      dashQueued: false,
-    };
+    const inputManager = inputManagerRef.current;
+    inputManager.reset();
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      switch (e.code) {
-        case 'KeyW':
-        case 'ArrowUp':
-          keys.up = true;
-          break;
-        case 'KeyS':
-        case 'ArrowDown':
-          keys.down = true;
-          break;
-        case 'KeyA':
-        case 'ArrowLeft':
-          keys.left = true;
-          break;
-        case 'KeyD':
-        case 'ArrowRight':
-          keys.right = true;
-          break;
-        case 'Space':
-        case 'ShiftLeft':
-        case 'ShiftRight':
-          e.preventDefault();
-          if (!e.repeat) keys.dashQueued = true;
-          break;
+      if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        e.preventDefault();
       }
+      inputManager.handleKeyDown(e.code, e.repeat);
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
-      switch (e.code) {
-        case 'KeyW':
-        case 'ArrowUp':
-          keys.up = false;
-          break;
-        case 'KeyS':
-        case 'ArrowDown':
-          keys.down = false;
-          break;
-        case 'KeyA':
-        case 'ArrowLeft':
-          keys.left = false;
-          break;
-        case 'KeyD':
-        case 'ArrowRight':
-          keys.right = false;
-          break;
-      }
+      inputManager.handleKeyUp(e.code);
+    };
+
+    const handleWindowBlur = () => {
+      inputManager.reset();
     };
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleWindowBlur);
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -235,21 +233,11 @@ export function ArenaDashCanvas({
       while (physicsAccum >= FIXED_DT) {
         physicsAccum -= FIXED_DT;
         if (isPlaying) {
-          const dash = keys.dashQueued;
-          keys.dashQueued = false;
-          const input = netcode.applyLocalInput(
-            {
-              up: keys.up,
-              down: keys.down,
-              left: keys.left,
-              right: keys.right,
-              dash,
-            },
-            true
-          );
+          const tickInput = inputManager.consumeTickInput();
+          const input = netcode.applyLocalInput(tickInput, true);
           wsClient.sendInput(input);
         } else {
-          keys.dashQueued = false;
+          inputManager.clearQueuedDash();
         }
       }
 
@@ -317,6 +305,8 @@ export function ArenaDashCanvas({
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleWindowBlur);
+      inputManager.reset();
       unsubscribe();
     };
   }, [playerId]);
@@ -341,17 +331,19 @@ export function ArenaDashCanvas({
   const isHost = playerId === hostId;
   const carrierName = players.find((p) => p.id === hudWorld.orbHolderId)?.name;
 
+  const showTouchOverlay = touchEnabled && gameState !== RoomLifecycleState.GAME_OVER;
+
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-4">
+    <div className="arena-touch-lock relative mx-auto flex min-h-dvh w-full max-w-7xl flex-col gap-2 px-2 py-2 sm:gap-3 sm:px-4 sm:py-3">
       {/* Top HUD Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/75 px-4 py-3 backdrop-blur">
-        <div className="flex items-center gap-3">
-          <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 font-mono text-sm font-bold text-cyan-300">
+      <div className="relative z-30 flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/80 px-2.5 py-1.5 backdrop-blur sm:rounded-2xl sm:px-4 sm:py-2.5">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <div className="shrink-0 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-xs font-bold text-cyan-300 sm:px-3 sm:py-1 sm:text-sm">
             #{roomCode}
           </div>
-          <div>
-            <div className="text-sm font-bold text-white">Arena Dash</div>
-            <div className="text-xs text-slate-400">
+          <div className="min-w-0">
+            <div className="truncate text-xs font-bold text-white sm:text-sm">Arena Dash</div>
+            <div className="hidden truncate text-xs text-slate-400 sm:block">
               {carrierName ? (
                 <span>
                   Orb Carrier: <strong className="text-rose-400">{carrierName}</strong>
@@ -364,9 +356,9 @@ export function ArenaDashCanvas({
         </div>
 
         {/* Center Match Clock */}
-        <div className="flex items-center gap-4">
+        <div className="flex shrink-0 items-center gap-3 sm:gap-4">
           <div
-            className={`rounded-xl border px-4 py-1.5 font-mono text-2xl font-bold tracking-wider ${
+            className={`rounded-lg border px-2.5 py-0.5 font-mono text-lg font-bold tracking-wider sm:rounded-xl sm:px-4 sm:py-1.5 sm:text-2xl ${
               gameState === RoomLifecycleState.PLAYING && timeSeconds <= 10
                 ? 'animate-pulse border-rose-500/50 bg-rose-500/15 text-rose-300'
                 : 'border-slate-700 bg-slate-950/80 text-white'
@@ -375,8 +367,8 @@ export function ArenaDashCanvas({
             {formattedClock}
           </div>
 
-          {/* Dash Meter */}
-          <div className="hidden w-36 flex-col gap-1 sm:flex">
+          {/* Dash Meter (Desktop / Tablet) */}
+          <div className="hidden w-36 flex-col gap-1 md:flex">
             <div className="flex items-center justify-between text-[11px] font-medium text-slate-300">
               <span className="flex items-center gap-1">
                 <Zap className="h-3 w-3 text-cyan-400" />
@@ -395,61 +387,136 @@ export function ArenaDashCanvas({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <PingBadge connectionState={connectionState} pingMs={pingMs} />
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
           <button
+            type="button"
+            data-testid="touch-controls-toggle"
+            onClick={() => setTouchEnabled((prev) => !prev)}
+            aria-pressed={touchEnabled}
+            aria-label="Toggle Touch Controls"
+            title={touchEnabled ? 'Hide Touch Controls' : 'Show Touch Controls'}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold transition sm:px-2.5 sm:py-1.5 ${
+              touchEnabled
+                ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
+                : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:border-slate-600'
+            }`}
+          >
+            <Gamepad2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Touch</span>
+          </button>
+
+          <PingBadge connectionState={connectionState} pingMs={pingMs} />
+
+          <button
+            type="button"
             onClick={onLeaveRoom}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200"
+            aria-label="Leave Room"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2 py-1 text-xs font-semibold text-slate-200 transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200 sm:px-3 sm:py-1.5"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Leave
+            <span className="hidden sm:inline">Leave</span>
           </button>
         </div>
       </div>
 
-      {/* Main Arena + Live Scoreboard */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_260px]">
-        <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl shadow-cyan-950/20">
+      {/* Dismissible Portrait Orientation Hint */}
+      {isNarrowPortrait && !rotateBannerDismissed && (
+        <div
+          data-testid="rotate-banner"
+          className="relative z-30 flex items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-200"
+        >
+          <div className="flex items-center gap-2">
+            <Smartphone className="h-3.5 w-3.5 shrink-0 rotate-90 text-cyan-300" />
+            <span>Rotate to Landscape for best view</span>
+          </div>
+          <button
+            type="button"
+            data-testid="dismiss-rotate-banner"
+            onClick={() => setRotateBannerDismissed(true)}
+            aria-label="Dismiss rotate hint"
+            className="rounded p-0.5 text-cyan-300 hover:bg-cyan-400/20"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Compact Mobile Scoreboard Strip (clear of bottom thumb zones) */}
+      <div
+        data-testid="mobile-scoreboard"
+        className="relative z-30 flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:hidden"
+      >
+        {(hudWorld.scores.length > 0 ? hudWorld.scores : players).map((p) => {
+          const color = PLAYER_PALETTE[p.colorIndex % PLAYER_PALETTE.length].fill;
+          const isCarrier = p.id === hudWorld.orbHolderId;
+          return (
+            <div
+              key={p.id}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${
+                isCarrier
+                  ? 'border-rose-500/50 bg-rose-500/15 text-white'
+                  : 'border-slate-800 bg-slate-900/85 text-slate-200'
+              }`}
+            >
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: color }}
+              />
+              <span className="max-w-[84px] truncate font-medium">{p.name}</span>
+              {isCarrier && <Crown className="h-3 w-3 text-amber-400" />}
+              <span className="font-mono font-bold text-cyan-300">{p.score}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Main Arena + Desktop Live Scoreboard */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[1fr_260px]">
+        <div className="relative flex items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl shadow-cyan-950/20">
           <canvas
             ref={canvasRef}
-            className="block aspect-[1200/760] w-full bg-[#060a18]"
+            className="block aspect-[1200/760] max-h-[calc(100dvh-118px)] w-auto max-w-full bg-[#060a18] lg:max-h-none lg:w-full"
           />
 
           {/* COUNTDOWN OVERLAY */}
           {gameState === RoomLifecycleState.COUNTDOWN && (
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-slate-950/55 backdrop-blur-[2px]">
+            <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/55 backdrop-blur-[2px]">
               <div className="text-xs font-semibold uppercase tracking-[0.28em] text-cyan-300">
                 Match Starting
               </div>
-              <div className="mt-2 font-mono text-8xl font-black text-white drop-shadow-[0_0_25px_rgba(0,245,212,0.75)]">
+              <div className="mt-2 font-mono text-7xl font-black text-white drop-shadow-[0_0_25px_rgba(0,245,212,0.75)] sm:text-8xl">
                 {Math.max(1, Math.ceil(stateTimer))}
               </div>
-              <p className="mt-3 text-sm text-slate-300">
-                WASD / Arrows to move · Space / Shift to dash
+              <p className="mt-3 px-4 text-center text-xs text-slate-300 sm:text-sm">
+                {touchEnabled
+                  ? 'Left thumb to steer · Right button to dash'
+                  : 'WASD / Arrows to move · Space / Shift to dash'}
               </p>
             </div>
           )}
 
           {/* GAME OVER PODIUM OVERLAY */}
           {gameState === RoomLifecycleState.GAME_OVER && (
-            <div className="absolute inset-0 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-md">
-              <div className="w-full max-w-md rounded-2xl border border-slate-700/80 bg-slate-900/95 p-6 shadow-2xl">
+            <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-md">
+              <div className="w-full max-w-md rounded-2xl border border-slate-700/80 bg-slate-900/95 p-5 shadow-2xl sm:p-6">
                 <div className="flex items-center justify-center gap-2 text-amber-300">
-                  <Trophy className="h-7 w-7" />
-                  <h2 className="text-2xl font-bold tracking-tight text-white">Match Complete</h2>
+                  <Trophy className="h-6 w-6 sm:h-7 sm:w-7" />
+                  <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
+                    Match Complete
+                  </h2>
                 </div>
                 <p className="mt-1 text-center text-xs text-slate-400">
                   Final Standings — Room #{roomCode}
                 </p>
 
-                <div className="mt-5 space-y-2.5">
+                <div className="mt-4 space-y-2 sm:mt-5 sm:space-y-2.5">
                   {sortedPodium.map((p, idx) => {
                     const color = PLAYER_PALETTE[p.colorIndex % PLAYER_PALETTE.length].fill;
                     const rankBadge = idx === 0 ? '1ST' : idx === 1 ? '2ND' : idx === 2 ? '3RD' : `${idx + 1}TH`;
                     return (
                       <div
                         key={p.id}
-                        className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 ${
+                        className={`flex items-center justify-between rounded-xl border px-3.5 py-2 ${
                           idx === 0
                             ? 'border-amber-400/50 bg-amber-400/10'
                             : 'border-slate-800 bg-slate-950/70'
@@ -485,7 +552,7 @@ export function ArenaDashCanvas({
                   })}
                 </div>
 
-                <div className="mt-6 flex flex-col gap-2.5">
+                <div className="mt-5 flex flex-col gap-2 sm:mt-6 sm:gap-2.5">
                   {isHost ? (
                     <button
                       onClick={() => wsClient.returnToLobby()}
@@ -511,8 +578,8 @@ export function ArenaDashCanvas({
           )}
         </div>
 
-        {/* Side Scoreboard & Netcode Panel */}
-        <aside className="flex flex-col gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-4">
+        {/* Desktop Side Scoreboard & Netcode Panel */}
+        <aside className="hidden flex-col gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-4 lg:flex">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
               Live Scoreboard
@@ -569,6 +636,15 @@ export function ArenaDashCanvas({
           </div>
         </aside>
       </div>
+
+      {/* Virtual Joystick & Multi-Touch Action Overlay */}
+      <TouchControls
+        enabled={showTouchOverlay}
+        onDirectionChange={handleTouchDirection}
+        onDashTrigger={handleTouchDash}
+        dashCooldown={hudWorld.dashCooldown}
+        dashCooldownMax={DASH_COOLDOWN_SEC}
+      />
     </div>
   );
 }
