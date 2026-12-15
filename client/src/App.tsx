@@ -1,265 +1,324 @@
-import { useEffect, useRef, useState } from 'react';
-import { getGameById, type GameMetadata } from '@shared/games';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  DEFAULT_ROOM_CONFIG,
+  getGameById,
+  type GameMetadata,
+  type RoomMatchConfig,
+  type TournamentState,
+} from '@shared/games';
 import { RoomLifecycleState, type RoomPlayerInfo } from '@shared/protocol';
-import { GameShell, detectTouchDevice } from './components/GameShell';
+import { GameShell } from './components/GameShell';
+import { IntermissionView } from './components/IntermissionView';
 import { LobbyView } from './components/LobbyView';
+import { PodiumView } from './components/PodiumView';
 import { WaitingRoom } from './components/WaitingRoom';
 import { getGameComponent } from './games/registry';
 import { useFullscreen } from './hooks/useFullscreen';
+import { fetchGamesCatalog } from './net/apiClient';
 import { wsClient, type ConnectionState } from './net/wsClient';
 
-interface ActiveRoomState {
-  roomCode: string;
-  gameId: string;
-  playerId: number;
-  hostId: number;
-  state: RoomLifecycleState;
-  stateTimer: number;
-  players: RoomPlayerInfo[];
+const PLAYER_NAME_STORAGE_KEY = 'arena_hub_player_name';
+
+function readInitialHashCode(): string {
+  if (typeof window === 'undefined') return '';
+  return window.location.hash.replace(/^#/, '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
 }
 
-function parseHashRoomCode(): string {
-  const clean = window.location.hash.replace(/^#/, '').trim().toUpperCase();
-  return /^[A-Z0-9]{4}$/.test(clean) ? clean : '';
-}
-
-function getInitialPlayerName(): string {
+function readStoredPlayerName(): string {
   try {
-    const saved = localStorage.getItem('arena_hub_name');
-    if (saved && saved.trim().length > 0) return saved;
+    return localStorage.getItem(PLAYER_NAME_STORAGE_KEY) ?? '';
   } catch {
-    // ignore storage errors
+    return '';
   }
-  const suffix = Math.floor(10 + Math.random() * 90);
-  return `Pilot${suffix}`;
 }
 
-export function App() {
-  const initialHashCode = parseHashRoomCode();
+function isTouchCapable(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    navigator.maxTouchPoints > 0 ||
+    window.matchMedia?.('(pointer: coarse)')?.matches === true
+  );
+}
 
-  const [playerName, setPlayerName] = useState<string>(getInitialPlayerName);
-  const [gamesCatalog, setGamesCatalog] = useState<GameMetadata[]>([]);
-  const [selectedGameId, setSelectedGameId] = useState<string>('');
-  const [joinCode, setJoinCode] = useState<string>(initialHashCode);
-  const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
-  const [pingMs, setPingMs] = useState<number | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [room, setRoom] = useState<ActiveRoomState | null>(null);
-
+export default function App() {
   const fullscreen = useFullscreen();
+  const [gamesCatalog, setGamesCatalog] = useState<GameMetadata[]>([]);
+  const [gamesLoaded, setGamesLoaded] = useState(false);
 
-  const pendingAutoJoinRef = useRef<string>(initialHashCode);
-  const playerNameRef = useRef<string>(playerName);
-  playerNameRef.current = playerName;
+  const [connectionState, setConnectionState] = useState<ConnectionState>(() =>
+    wsClient.getConnectionState()
+  );
+  const [pingMs, setPingMs] = useState<number | null>(() => wsClient.getPingMs());
 
-  const handlePlayerNameChange = (name: string) => {
+  const [playerName, setPlayerName] = useState<string>(() => readStoredPlayerName());
+  const [initialHashCode] = useState<string>(() => readInitialHashCode());
+  const autoJoinedHashRef = useRef(false);
+
+  const [roomCode, setRoomCode] = useState<string>('');
+  const [playerId, setPlayerId] = useState<number>(0);
+  const [hostId, setHostId] = useState<number>(0);
+  const [gameId, setGameId] = useState<string>('');
+  const [players, setPlayers] = useState<RoomPlayerInfo[]>([]);
+  const [roomState, setRoomState] = useState<RoomLifecycleState>(RoomLifecycleState.LOBBY);
+  const [stateTimer, setStateTimer] = useState<number>(0);
+  const [roomConfig, setRoomConfig] = useState<RoomMatchConfig>(DEFAULT_ROOM_CONFIG);
+  const [tournamentState, setTournamentState] = useState<TournamentState | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handlePlayerNameChange = useCallback((name: string) => {
     setPlayerName(name);
     try {
-      localStorage.setItem('arena_hub_name', name);
+      localStorage.setItem(PLAYER_NAME_STORAGE_KEY, name);
     } catch {
-      // ignore
+      // Ignore storage errors
     }
-  };
+  }, []);
 
+  // Load dynamic GameRegistry catalog from server
   useEffect(() => {
-    wsClient.connect();
+    const controller = new AbortController();
+    fetchGamesCatalog(controller.signal)
+      .then((games) => {
+        setGamesCatalog(games);
+      })
+      .catch(() => {
+        setGamesCatalog([]);
+      })
+      .finally(() => {
+        setGamesLoaded(true);
+      });
+    return () => controller.abort();
+  }, []);
 
+  // Connect WebSocket and listen for room/tournament packets
+  useEffect(() => {
     const unsubscribe = wsClient.subscribe({
-      onConnectionChange: (state) => {
-        setConnectionState(state);
-        if (state === 'connected' && pendingAutoJoinRef.current) {
-          const code = pendingAutoJoinRef.current;
-          pendingAutoJoinRef.current = '';
-          wsClient.joinRoom(code, playerNameRef.current.trim() || 'Pilot');
-        }
-      },
-      onPingUpdate: (ms) => {
-        setPingMs(ms);
-      },
+      onConnectionChange: (state) => setConnectionState(state),
+      onPingUpdate: (ping) => setPingMs(ping),
       onWelcome: (msg) => {
-        setErrorMsg(null);
-        window.location.hash = msg.roomCode;
-        setRoom({
-          roomCode: msg.roomCode,
-          gameId: msg.gameId,
-          playerId: msg.playerId,
-          hostId: msg.hostId,
-          state: msg.state,
-          stateTimer: msg.stateTimer,
-          players: [],
-        });
+        setRoomCode(msg.roomCode);
+        setPlayerId(msg.playerId);
+        setHostId(msg.hostId);
+        setGameId(msg.gameId);
+        setRoomState(msg.state);
+        setStateTimer(msg.stateTimer);
+        setErrorMessage(null);
+        if (typeof window !== 'undefined' && msg.roomCode) {
+          window.location.hash = msg.roomCode;
+        }
+        (document.activeElement as HTMLElement | null)?.blur?.();
       },
       onRoomPlayers: (msg) => {
-        setRoom((prev) =>
-          prev
-            ? {
-                ...prev,
-                hostId: msg.hostId,
-                state: msg.state,
-                stateTimer: msg.stateTimer,
-                players: msg.players,
-              }
-            : null
-        );
+        setHostId(msg.hostId);
+        setRoomState(msg.state);
+        setStateTimer(msg.stateTimer);
+        setPlayers(msg.players);
       },
-      onStateSync: (sync) => {
-        setRoom((prev) => {
-          if (!prev) return null;
-          if (prev.state === sync.gameState && Math.abs(prev.stateTimer - sync.stateTimeRemaining) < 0.5) {
-            return prev;
-          }
-          return {
-            ...prev,
-            state: sync.gameState,
-            stateTimer: sync.stateTimeRemaining,
-          };
-        });
+      onRoomConfigUpdated: (config) => {
+        setRoomConfig(config);
       },
-      onError: (err) => {
-        setErrorMsg(err.message);
+      onTournamentState: (state) => {
+        setTournamentState(state);
+        if (state.currentGameId) {
+          setGameId(state.currentGameId);
+        }
+      },
+      onStateSync: (msg) => {
+        setRoomState(msg.gameState);
+        setStateTimer(msg.stateTimeRemaining);
+      },
+      onError: (msg) => {
+        setErrorMessage(msg.message);
       },
     });
 
-    const handleHashChange = () => {
-      const hashCode = parseHashRoomCode();
-      if (!hashCode) return;
-      setJoinCode(hashCode);
-      setRoom((curr) => {
-        if (curr && curr.roomCode === hashCode) return curr;
-        if (wsClient.getConnectionState() === 'connected') {
-          wsClient.joinRoom(hashCode, playerNameRef.current.trim() || 'Pilot');
-        } else {
-          pendingAutoJoinRef.current = hashCode;
-        }
-        return curr;
-      });
-    };
-
-    window.addEventListener('hashchange', handleHashChange);
-
+    wsClient.connect();
     return () => {
-      window.removeEventListener('hashchange', handleHashChange);
       unsubscribe();
     };
   }, []);
 
-  const handleCreateRoom = () => {
-    if (!selectedGameId) return;
-    setErrorMsg(null);
-    wsClient.createRoom(selectedGameId, playerName.trim() || 'Pilot');
-  };
-
-  const handleJoinRoom = () => {
-    const code = joinCode.trim().toUpperCase();
-    if (code.length !== 4) {
-      setErrorMsg('Please enter a valid 4-character room code.');
-      return;
+  // Auto-join from /#CODE invite link if nickname is already saved
+  useEffect(() => {
+    if (
+      !autoJoinedHashRef.current &&
+      !roomCode &&
+      connectionState === 'connected' &&
+      initialHashCode.length === 4 &&
+      playerName.trim().length > 0
+    ) {
+      autoJoinedHashRef.current = true;
+      wsClient.joinRoom(initialHashCode, playerName.trim());
     }
-    setErrorMsg(null);
-    if (detectTouchDevice()) {
+  }, [connectionState, initialHashCode, playerName, roomCode]);
+
+  const handleCreateRoom = useCallback(() => {
+    const clean = playerName.trim();
+    if (!clean) return;
+    setErrorMessage(null);
+    wsClient.createRoom(clean);
+  }, [playerName]);
+
+  const handleJoinRoom = useCallback(
+    (code: string) => {
+      const cleanName = playerName.trim();
+      const cleanCode = code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      if (!cleanName || cleanCode.length !== 4) return;
+      setErrorMessage(null);
+      if (isTouchCapable()) {
+        fullscreen.enterFullscreen(true);
+      }
+      wsClient.joinRoom(cleanCode, cleanName);
+    },
+    [fullscreen, playerName]
+  );
+
+  const handleUpdateConfig = useCallback((nextConfig: RoomMatchConfig) => {
+    setErrorMessage(null);
+    wsClient.updateRoomConfig(nextConfig);
+  }, []);
+
+  const handleStartMatch = useCallback(() => {
+    setErrorMessage(null);
+    if (isTouchCapable()) {
       fullscreen.enterFullscreen(true);
     }
-    wsClient.joinRoom(code, playerName.trim() || 'Pilot');
-  };
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    wsClient.startMatch();
+  }, [fullscreen]);
 
-  const handleLeaveRoom = () => {
-    fullscreen.exitFullscreen();
+  const handleReturnToLobby = useCallback(() => {
+    setErrorMessage(null);
+    wsClient.returnToLobby();
+  }, []);
+
+  const handleLeaveRoom = useCallback(() => {
     wsClient.leaveRoom();
-    setRoom(null);
-    setErrorMsg(null);
-    if (window.location.hash) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    fullscreen.exitFullscreen();
+    setRoomCode('');
+    setPlayerId(0);
+    setHostId(0);
+    setGameId('');
+    setPlayers([]);
+    setRoomState(RoomLifecycleState.LOBBY);
+    setStateTimer(0);
+    setRoomConfig(DEFAULT_ROOM_CONFIG);
+    setTournamentState(null);
+    setErrorMessage(null);
+    if (typeof window !== 'undefined' && window.location.hash) {
+      history.replaceState(null, '', window.location.pathname + window.location.search);
     }
-  };
+  }, [fullscreen]);
 
-  let content = null;
+  const activeGameId = tournamentState?.currentGameId || gameId;
+  const activeGameMeta = useMemo(
+    () => (activeGameId ? getGameById(activeGameId, gamesCatalog) : undefined),
+    [activeGameId, gamesCatalog]
+  );
 
-  if (!room) {
-    content = (
+  if (!roomCode) {
+    return (
       <LobbyView
+        games={gamesCatalog}
+        gamesLoaded={gamesLoaded}
+        connectionState={connectionState}
+        pingMs={pingMs}
         playerName={playerName}
         onPlayerNameChange={handlePlayerNameChange}
-        selectedGameId={selectedGameId}
-        onSelectGame={setSelectedGameId}
-        onGamesLoaded={setGamesCatalog}
-        joinCode={joinCode}
-        onJoinCodeChange={setJoinCode}
+        initialJoinCode={initialHashCode}
+        errorMessage={errorMessage}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
-        connectionState={connectionState}
-        pingMs={pingMs}
-        errorMsg={errorMsg}
       />
-    );
-  } else if (room.state === RoomLifecycleState.LOBBY) {
-    content = (
-      <WaitingRoom
-        roomCode={room.roomCode}
-        gameId={room.gameId}
-        game={getGameById(room.gameId, gamesCatalog)}
-        playerId={room.playerId}
-        hostId={room.hostId}
-        players={room.players}
-        connectionState={connectionState}
-        pingMs={pingMs}
-        errorMsg={errorMsg}
-        onStartMatch={() => {
-          setErrorMsg(null);
-          if (detectTouchDevice()) {
-            fullscreen.enterFullscreen(true);
-          }
-          wsClient.startMatch();
-        }}
-        onLeaveRoom={handleLeaveRoom}
-      />
-    );
-  } else {
-    const GameView = getGameComponent(room.gameId);
-    const gameMeta = getGameById(room.gameId, gamesCatalog);
-    content = (
-      <GameShell
-        roomCode={room.roomCode}
-        gameTitle={gameMeta?.name ?? room.gameId}
-        players={room.players}
-        gameState={room.state}
-        stateTimer={room.stateTimer}
-        pingMs={pingMs}
-        connectionState={connectionState}
-        fullscreen={fullscreen}
-        onLeaveRoom={handleLeaveRoom}
-      >
-        {GameView ? (
-          <GameView
-            roomCode={room.roomCode}
-            gameId={room.gameId}
-            playerId={room.playerId}
-            hostId={room.hostId}
-            players={room.players}
-            gameState={room.state}
-            stateTimer={room.stateTimer}
-            pingMs={pingMs}
-            connectionState={connectionState}
-            onLeaveRoom={handleLeaveRoom}
-            fullscreen={fullscreen}
-          />
-        ) : (
-          <div className="flex h-full flex-col items-center justify-center p-6 text-center">
-            <p className="text-sm text-rose-300">
-              No client renderer registered for game &ldquo;{room.gameId}&rdquo;.
-            </p>
-            <button
-              onClick={handleLeaveRoom}
-              className="mt-4 rounded-xl bg-slate-800 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-700"
-            >
-              Return to Hub
-            </button>
-          </div>
-        )}
-      </GameShell>
     );
   }
 
-  return <div className="min-h-dvh w-full bg-[#050814]">{content}</div>;
-}
+  if (roomState === RoomLifecycleState.LOBBY) {
+    return (
+      <WaitingRoom
+        roomCode={roomCode}
+        playerId={playerId}
+        hostId={hostId}
+        players={players}
+        config={roomConfig}
+        gamesCatalog={gamesCatalog}
+        pingMs={pingMs}
+        connectionState={connectionState}
+        errorMessage={errorMessage}
+        onUpdateConfig={handleUpdateConfig}
+        onStartMatch={handleStartMatch}
+        onLeaveRoom={handleLeaveRoom}
+      />
+    );
+  }
 
-export default App;
+  const shellTitle =
+    roomState === RoomLifecycleState.INTERMISSION
+      ? 'Intermission'
+      : roomState === RoomLifecycleState.GAME_OVER
+      ? 'Final Podium'
+      : activeGameMeta?.name ?? (activeGameId || 'Arena Match');
+
+  const GameComponent = activeGameId ? getGameComponent(activeGameId) : null;
+
+  return (
+    <GameShell
+      roomCode={roomCode}
+      gameTitle={shellTitle}
+      gameMeta={activeGameMeta}
+      players={players}
+      playerId={playerId}
+      gameState={roomState}
+      stateTimer={stateTimer}
+      tournamentState={tournamentState}
+      pingMs={pingMs}
+      connectionState={connectionState}
+      fullscreen={fullscreen}
+      onLeaveRoom={handleLeaveRoom}
+    >
+      {roomState === RoomLifecycleState.INTERMISSION ? (
+        <IntermissionView
+          players={players}
+          playerId={playerId}
+          hostId={hostId}
+          stateTimer={stateTimer}
+          tournamentState={tournamentState}
+          roomConfig={roomConfig}
+          gamesCatalog={gamesCatalog}
+        />
+      ) : roomState === RoomLifecycleState.GAME_OVER ? (
+        <PodiumView
+          players={players}
+          playerId={playerId}
+          hostId={hostId}
+          tournamentState={tournamentState}
+          onReturnToLobby={handleReturnToLobby}
+          onLeaveRoom={handleLeaveRoom}
+        />
+      ) : GameComponent ? (
+        <GameComponent
+          roomCode={roomCode}
+          gameId={activeGameId}
+          playerId={playerId}
+          hostId={hostId}
+          players={players}
+          gameState={roomState}
+          stateTimer={stateTimer}
+          pingMs={pingMs}
+          connectionState={connectionState}
+          onLeaveRoom={handleLeaveRoom}
+          fullscreen={fullscreen}
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center">
+          <div className="text-lg font-extrabold text-white">
+            {activeGameMeta?.name ?? (activeGameId || 'Active Game')}
+          </div>
+          <p className="max-w-md text-xs text-slate-400">
+            No client canvas module is registered for game ID &ldquo;{activeGameId}&rdquo;.
+          </p>
+        </div>
+      )}
+    </GameShell>
+  );
+}

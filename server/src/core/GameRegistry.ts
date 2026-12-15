@@ -1,9 +1,21 @@
-import type { GameMetadata } from '../../../shared/games.js';
+import type { GameDifficulty, GameMetadata } from '../../../shared/games.js';
 import type { BaseGameRoom } from './BaseGameRoom.js';
+
+export interface GameRoomOverrides {
+  roundDurationSec?: number;
+  roundsPerGame?: number;
+  difficulty?: GameDifficulty;
+  maxPlayers?: number;
+  currentGameIndex?: number;
+  totalGames?: number;
+  onMatchComplete?: (roundScores: Map<number, number>) => void;
+  onRosterDirty?: () => void;
+}
 
 export type RoomFactory = (
   roomCode: string,
-  onEmpty: (roomCode: string) => void
+  onEmpty: (roomCode: string) => void,
+  overrides?: GameRoomOverrides
 ) => BaseGameRoom;
 
 export interface RegisteredGame {
@@ -32,5 +44,9 @@ export class GameRegistry {
 
   public list(): GameMetadata[] {
     return Array.from(this.games.values()).map((entry) => entry.metadata);
+  }
+
+  public listActive(): GameMetadata[] {
+    return this.list().filter((g) => g.status === 'active');
   }
 }

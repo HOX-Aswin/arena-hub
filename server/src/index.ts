@@ -57,7 +57,7 @@ app.get('/api/rooms/:code', (req, res) => {
   }
   res.json({
     roomCode: room.roomCode,
-    gameId: room.gameId,
+    gameId: room.currentGameId,
     playerCount: room.playerCount,
     maxPlayers: room.maxPlayers,
     state: room.currentState,

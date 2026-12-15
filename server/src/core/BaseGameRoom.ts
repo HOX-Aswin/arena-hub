@@ -2,6 +2,7 @@ import WebSocket from 'ws';
 import {
   DEFAULT_COUNTDOWN_SEC,
   DEFAULT_MATCH_DURATION_SEC,
+  type GameDifficulty,
 } from '../../../shared/games.js';
 import {
   encodeError,
@@ -20,6 +21,7 @@ export interface ConnectedPlayer {
   ws: WebSocket;
   connected: boolean;
   score: number;
+  cumulativeScore: number;
   tags: number;
 }
 
@@ -44,9 +46,16 @@ export interface RoomOptions {
   maxPlayers: number;
   countdownSeconds?: number;
   matchDurationSeconds?: number;
+  roundDurationSec?: number;
+  roundsPerGame?: number;
+  difficulty?: GameDifficulty;
+  currentGameIndex?: number;
+  totalGames?: number;
   tickHz?: number;
   snapshotHz?: number;
   onEmpty: (roomCode: string) => void;
+  onMatchComplete?: (roundScores: Map<number, number>) => void;
+  onRosterDirty?: () => void;
 }
 
 /**
@@ -64,15 +73,23 @@ export abstract class BaseGameRoom {
 
   protected readonly countdownDuration: number;
   protected readonly matchDuration: number;
+  protected readonly roundsPerGame: number;
+  protected readonly difficulty: GameDifficulty;
+  protected readonly currentGameIndex: number;
+  protected readonly totalGames: number;
   protected readonly tickHz: number;
   protected readonly snapshotHz: number;
   private readonly onEmpty: (roomCode: string) => void;
+  private readonly onMatchComplete?: (roundScores: Map<number, number>) => void;
+  private readonly onRosterDirty?: () => void;
 
   protected players = new Map<number, ConnectedPlayer>();
   protected hostId = 0;
   protected state: RoomLifecycleState = RoomLifecycleState.LOBBY;
   protected stateTimer = 0;
   protected serverTick = 0;
+  protected currentRound = 1;
+  protected managedByOrchestrator = false;
 
   private static readonly HISTORY_WINDOW_MS = 350;
   private static readonly MAX_HISTORY_FRAMES = 12;
@@ -96,10 +113,22 @@ export abstract class BaseGameRoom {
     this.minPlayers = options.minPlayers;
     this.maxPlayers = options.maxPlayers;
     this.countdownDuration = options.countdownSeconds ?? DEFAULT_COUNTDOWN_SEC;
-    this.matchDuration = options.matchDurationSeconds ?? DEFAULT_MATCH_DURATION_SEC;
+
+    const nativeDuration = options.matchDurationSeconds ?? DEFAULT_MATCH_DURATION_SEC;
+    this.matchDuration =
+      options.roundDurationSec && options.roundDurationSec > 0
+        ? options.roundDurationSec
+        : nativeDuration;
+
+    this.roundsPerGame = Math.max(1, options.roundsPerGame ?? 1);
+    this.difficulty = options.difficulty ?? 'mixed';
+    this.currentGameIndex = options.currentGameIndex ?? 0;
+    this.totalGames = options.totalGames ?? 1;
     this.tickHz = options.tickHz ?? 20;
     this.snapshotHz = options.snapshotHz ?? 20;
     this.onEmpty = options.onEmpty;
+    this.onMatchComplete = options.onMatchComplete;
+    this.onRosterDirty = options.onRosterDirty;
   }
 
   public get playerCount(): number {
@@ -121,8 +150,38 @@ export abstract class BaseGameRoom {
       colorIndex: p.colorIndex,
       connected: p.connected,
       score: p.score,
+      cumulativeScore: p.cumulativeScore,
       tags: p.tags,
     }));
+  }
+
+  /**
+   * Used by RoomController to mount persistent party room players directly into
+   * a tournament game module and immediately start countdown/play.
+   */
+  public startOrchestratedMatch(players: ConnectedPlayer[], hostId: number): void {
+    if (this.destroyed) return;
+    this.managedByOrchestrator = true;
+    this.hostId = hostId;
+    this.players.clear();
+    this.currentRound = 1;
+
+    for (const p of players) {
+      p.score = 0;
+      p.tags = 0;
+      this.players.set(p.id, p);
+      this.onPlayerJoinedRoom(p);
+    }
+
+    this.state = RoomLifecycleState.COUNTDOWN;
+    this.stateTimer = this.countdownDuration;
+    this.historyBuffer = [];
+    this.historyWriteIdx = 0;
+    this.historyCount = 0;
+    this.onMatchPrepare();
+    this.broadcastRoomPlayers();
+    this.broadcastStateSync();
+    this.ensureLoopsRunning();
   }
 
   public addPlayer(ws: WebSocket, rawName: string): ConnectedPlayer | null {
@@ -152,10 +211,11 @@ export abstract class BaseGameRoom {
     const player: ConnectedPlayer = {
       id,
       name: cleanName,
-      colorIndex: colorIndex % 6,
+      colorIndex: colorIndex % 8,
       ws,
       connected: true,
       score: 0,
+      cumulativeScore: 0,
       tags: 0,
     };
 
@@ -183,7 +243,7 @@ export abstract class BaseGameRoom {
     return player;
   }
 
-  public removePlayer(playerId: number): void {
+  public removePlayer(playerId: number, newHostId?: number): void {
     const player = this.players.get(playerId);
     if (!player) return;
 
@@ -192,11 +252,15 @@ export abstract class BaseGameRoom {
 
     if (this.players.size === 0) {
       this.destroy();
-      this.onEmpty(this.roomCode);
+      if (!this.managedByOrchestrator) {
+        this.onEmpty(this.roomCode);
+      }
       return;
     }
 
-    if (this.hostId === playerId) {
+    if (newHostId !== undefined) {
+      this.hostId = newHostId;
+    } else if (this.hostId === playerId) {
       const nextHost = this.players.values().next().value;
       this.hostId = nextHost ? nextHost.id : 0;
     }
@@ -205,12 +269,13 @@ export abstract class BaseGameRoom {
       (this.state === RoomLifecycleState.COUNTDOWN || this.state === RoomLifecycleState.PLAYING) &&
       this.players.size < this.minPlayers
     ) {
-      this.state = RoomLifecycleState.GAME_OVER;
-      this.stateTimer = 0;
-      this.broadcastStateSync();
+      this.endMatch();
+      return;
     }
 
-    this.broadcastRoomPlayers();
+    if (!this.managedByOrchestrator) {
+      this.broadcastRoomPlayers();
+    }
   }
 
   public handlePlayerPayload(playerId: number, subType: number, payload: Uint8Array): void {
@@ -242,6 +307,7 @@ export abstract class BaseGameRoom {
       player.tags = 0;
     }
 
+    this.currentRound = 1;
     this.state = RoomLifecycleState.COUNTDOWN;
     this.stateTimer = this.countdownDuration;
     this.historyBuffer = [];
@@ -273,16 +339,46 @@ export abstract class BaseGameRoom {
     this.broadcastRoomPlayers();
   }
 
+  /**
+   * Advances to the next round or ends the current game if all rounds completed.
+   */
+  protected advanceRoundOrEnd(): void {
+    if (this.currentRound < this.roundsPerGame) {
+      this.currentRound += 1;
+      this.stateTimer = this.matchDuration;
+      this.onMatchPrepare();
+      this.onMatchStart();
+      this.broadcastRoomPlayers();
+      this.broadcastStateSync();
+    } else {
+      this.endMatch();
+    }
+  }
+
   protected endMatch(): void {
     if (this.state === RoomLifecycleState.GAME_OVER) return;
     this.stateTimer = 0;
     this.state = RoomLifecycleState.GAME_OVER;
     this.onMatchEnd();
+
+    if (this.onMatchComplete) {
+      const roundScores = new Map<number, number>();
+      for (const p of this.players.values()) {
+        roundScores.set(p.id, p.score);
+      }
+      this.onMatchComplete(roundScores);
+      return;
+    }
+
     this.broadcastRoomPlayers();
     this.broadcastStateSync();
   }
 
   protected broadcastRoomPlayers(): void {
+    if (this.onRosterDirty) {
+      this.onRosterDirty();
+      return;
+    }
     const buf = encodeRoomPlayers({
       hostId: this.hostId,
       state: this.state,
@@ -298,6 +394,8 @@ export abstract class BaseGameRoom {
       serverTimeMs: Date.now(),
       gameState: this.state,
       stateTimeRemaining: Math.max(0, this.stateTimer),
+      currentGameIndex: this.currentGameIndex,
+      totalGames: this.totalGames,
       payload: this.buildStatePayload(),
     });
     this.broadcastBinary(buf, true);
@@ -316,10 +414,6 @@ export abstract class BaseGameRoom {
     this.sendBinary(ws, encodeServerGamePayload({ subType, actorId, payload }));
   }
 
-  /**
-   * Records a timestamped frame of player positions into the 350ms circular buffer
-   * for lag-compensated hit validation in real-time games.
-   */
   protected recordHistoryFrame(
     players: ReadonlyArray<PlayerHistorySnapshot>,
     timestamp: number = Date.now()
@@ -341,10 +435,6 @@ export abstract class BaseGameRoom {
     }
   }
 
-  /**
-   * Rewinds player hitbox positions (clamped to max 250ms) for lag-compensated
-   * hit registration against where targets appeared on the shooter's screen.
-   */
   public getRewoundPositions(
     clientTimestamp: number,
     clientPingMs: number
@@ -371,16 +461,10 @@ export abstract class BaseGameRoom {
       }
     }
 
-    if (frames.length === 0) {
-      return new Map();
-    }
-    if (targetTime <= frames[0].timestamp) {
-      return new Map(frames[0].players);
-    }
+    if (frames.length === 0) return new Map();
+    if (targetTime <= frames[0].timestamp) return new Map(frames[0].players);
     const latest = frames[frames.length - 1];
-    if (targetTime >= latest.timestamp) {
-      return new Map(latest.players);
-    }
+    if (targetTime >= latest.timestamp) return new Map(latest.players);
 
     let f0 = frames[0];
     let f1 = latest;
@@ -455,8 +539,7 @@ export abstract class BaseGameRoom {
       this.snapshotInterval = setInterval(() => {
         if (
           this.state === RoomLifecycleState.COUNTDOWN ||
-          this.state === RoomLifecycleState.PLAYING ||
-          this.state === RoomLifecycleState.GAME_OVER
+          this.state === RoomLifecycleState.PLAYING
         ) {
           this.broadcastStateSync();
         }
@@ -484,7 +567,7 @@ export abstract class BaseGameRoom {
       this.onTick(dt);
 
       if (this.stateTimer <= 0) {
-        this.endMatch();
+        this.advanceRoundOrEnd();
       }
     }
   }

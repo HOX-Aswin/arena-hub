@@ -4,24 +4,25 @@ import {
   decodeCreateRoom,
   decodeJoinRoom,
   decodePing,
+  decodeUpdateRoomConfig,
   encodeError,
   encodePong,
   getPacketType,
   PacketType,
 } from '../../../shared/protocol.js';
-import type { BaseGameRoom } from './BaseGameRoom.js';
 import type { GameRegistry } from './GameRegistry.js';
+import { RoomController } from './RoomController.js';
 
 interface ClientSession {
   ws: WebSocket;
-  room: BaseGameRoom | null;
+  room: RoomController | null;
   playerId: number;
 }
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export class RoomManager {
-  private rooms = new Map<string, BaseGameRoom>();
+  private rooms = new Map<string, RoomController>();
   private sessions = new Map<WebSocket, ClientSession>();
 
   constructor(private readonly registry: GameRegistry) {}
@@ -47,14 +48,14 @@ export class RoomManager {
     });
   }
 
-  public getRoom(roomCode: string): BaseGameRoom | undefined {
+  public getRoom(roomCode: string): RoomController | undefined {
     return this.rooms.get(roomCode.toUpperCase());
   }
 
   public listRooms() {
     return Array.from(this.rooms.values()).map((room) => ({
       roomCode: room.roomCode,
-      gameId: room.gameId,
+      gameId: room.currentGameId,
       playerCount: room.playerCount,
       maxPlayers: room.maxPlayers,
       state: room.currentState,
@@ -77,15 +78,10 @@ export class RoomManager {
       }
 
       case PacketType.C_CREATE_ROOM: {
-        const { gameId, playerName } = decodeCreateRoom(buf);
-        const game = this.registry.get(gameId);
-        if (!game) {
-          this.sendError(session.ws, 404, `Game "${gameId}" is not registered yet.`);
-          return;
-        }
+        const { playerName } = decodeCreateRoom(buf);
         this.detachFromRoom(session);
         const code = this.generateUniqueCode();
-        const room = game.createRoom(code, (emptyCode) => {
+        const room = new RoomController(code, this.registry, (emptyCode) => {
           this.rooms.delete(emptyCode);
         });
         this.rooms.set(code, room);
@@ -113,6 +109,13 @@ export class RoomManager {
           session.room = room;
           session.playerId = player.id;
         }
+        break;
+      }
+
+      case PacketType.C_UPDATE_ROOM_CONFIG: {
+        if (!session.room || session.playerId === 0 || buf.byteLength < 9) return;
+        const nextConfig = decodeUpdateRoomConfig(buf);
+        session.room.updateConfig(session.playerId, nextConfig);
         break;
       }
 
