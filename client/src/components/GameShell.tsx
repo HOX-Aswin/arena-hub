@@ -1,10 +1,6 @@
 import { useRef, type ReactNode } from 'react';
 import { Flame, LogOut, Maximize2, Minimize2, Timer } from 'lucide-react';
-import {
-  PLAYER_PALETTE,
-  type GameMetadata,
-  type TournamentState,
-} from '@shared/games';
+import type { GameMetadata, TournamentState } from '@shared/games';
 import { RoomLifecycleState, type RoomPlayerInfo } from '@shared/protocol';
 import type { FullscreenControls } from '../hooks/useFullscreen';
 import type { ConnectionState } from '../net/wsClient';
@@ -35,7 +31,6 @@ function isCoarseTouchDevice(): boolean {
 }
 
 export function GameShell({
-  roomCode,
   gameTitle,
   players,
   playerId,
@@ -58,19 +53,16 @@ export function GameShell({
     }
   };
 
-  const sortedTopPlayers = [...players]
-    .sort((a, b) => {
-      const aScore =
-        gameState === RoomLifecycleState.INTERMISSION || gameState === RoomLifecycleState.GAME_OVER
-          ? tournamentState?.cumulativeScores[a.id] ?? a.cumulativeScore
-          : a.cumulativeScore + a.score;
-      const bScore =
-        gameState === RoomLifecycleState.INTERMISSION || gameState === RoomLifecycleState.GAME_OVER
-          ? tournamentState?.cumulativeScores[b.id] ?? b.cumulativeScore
-          : b.cumulativeScore + b.score;
-      return bScore - aScore;
-    })
-    .slice(0, 4);
+  const getPlayerTotal = (p: RoomPlayerInfo) =>
+    gameState === RoomLifecycleState.INTERMISSION || gameState === RoomLifecycleState.GAME_OVER
+      ? tournamentState?.cumulativeScores[p.id] ?? p.cumulativeScore
+      : p.cumulativeScore + p.score;
+
+  const rankedPlayers = [...players].sort((a, b) => getPlayerTotal(b) - getPlayerTotal(a));
+  const myRankIdx = rankedPlayers.findIndex((p) => p.id === playerId);
+  const myPlayer = myRankIdx >= 0 ? rankedPlayers[myRankIdx] : undefined;
+  const myRank = myRankIdx >= 0 ? myRankIdx + 1 : 1;
+  const myScore = myPlayer ? getPlayerTotal(myPlayer) : 0;
 
   const totalGames = tournamentState?.totalGames ?? 0;
   const currentGameIdx = tournamentState?.currentGameIndex ?? 0;
@@ -79,33 +71,34 @@ export function GameShell({
   return (
     <div
       onPointerDown={handleFirstPointerDown}
-      className="fixed inset-0 z-50 flex h-[100dvh] w-screen select-none flex-col overflow-hidden bg-[#090d16] text-slate-100"
-      style={{ touchAction: 'none', WebkitTouchCallout: 'none' }}
+      className="arena-viewport arena-touch-lock fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#090d16] text-slate-100"
+      style={{
+        paddingTop: 'env(safe-area-inset-top)',
+        paddingBottom: 'env(safe-area-inset-bottom)',
+      }}
     >
-      {/* Dedicated Slim Single-Row Top HUD Bar */}
+      {/* Ultra-Slim Single-Line Top HUD Strip (max 36px on mobile, >92% left for game stage) */}
       <header
-        className="flex h-10 max-h-10 shrink-0 items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/95"
+        className="flex h-9 max-h-9 shrink-0 items-center justify-between gap-1.5 border-b border-slate-800/90 bg-slate-950/95"
         style={{
-          paddingLeft: 'max(10px, env(safe-area-inset-left))',
-          paddingRight: 'max(10px, env(safe-area-inset-right))',
+          paddingLeft: 'max(8px, env(safe-area-inset-left))',
+          paddingRight: 'max(8px, env(safe-area-inset-right))',
         }}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="shrink-0 rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[11px] font-black tracking-wider text-cyan-300">
-            {roomCode}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[11px] font-extrabold tracking-tight text-white sm:text-xs">
+            {gameTitle}
           </span>
 
-          <span className="truncate text-xs font-bold text-white">{gameTitle}</span>
-
           {totalGames > 0 && (
-            <span className="hidden shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-300 sm:inline-block">
-              {currentGameIdx + 1}/{totalGames}
+            <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-300">
+              R{currentGameIdx + 1}/{totalGames}
             </span>
           )}
 
           {tournamentState?.isDoublePoints && (
-            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black uppercase text-amber-300">
-              <Flame className="h-3 w-3" />
+            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-black text-amber-300">
+              <Flame className="h-2.5 w-2.5" />
               <span>2x</span>
             </span>
           )}
@@ -113,45 +106,18 @@ export function GameShell({
           {(gameState === RoomLifecycleState.COUNTDOWN ||
             gameState === RoomLifecycleState.PLAYING ||
             gameState === RoomLifecycleState.INTERMISSION) && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-200">
-              <Timer className="h-3 w-3 text-cyan-400" />
+            <span className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cyan-300">
+              <Timer className="h-2.5 w-2.5" />
               <span>{formattedTime}</span>
             </span>
           )}
         </div>
 
-        {/* Compact Top Scores */}
-        <div className="hidden min-w-0 items-center gap-1.5 md:flex">
-          {sortedTopPlayers.map((p) => {
-            const palette = PLAYER_PALETTE[p.colorIndex % PLAYER_PALETTE.length];
-            const displayScore =
-              gameState === RoomLifecycleState.INTERMISSION ||
-              gameState === RoomLifecycleState.GAME_OVER
-                ? tournamentState?.cumulativeScores[p.id] ?? p.cumulativeScore
-                : p.cumulativeScore + p.score;
-            const isSelf = p.id === playerId;
-            return (
-              <div
-                key={p.id}
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
-                  isSelf
-                    ? 'border-cyan-500/40 bg-cyan-500/10 text-white'
-                    : 'border-slate-800 bg-slate-900/80 text-slate-300'
-                }`}
-              >
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: palette.fill }}
-                />
-                <span className="max-w-[72px] truncate font-semibold">{p.name}</span>
-                <span className="font-mono font-bold text-cyan-300">{displayScore}</span>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Telemetry + Controls */}
         <div className="flex shrink-0 items-center gap-1.5">
+          <span className="inline-flex items-center rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] font-extrabold text-cyan-200">
+            #{myRank} &middot; {myScore}
+          </span>
+
           <PingBadge connectionState={connectionState} pingMs={pingMs} compact />
 
           {fullscreen.isSupported && (
@@ -160,12 +126,12 @@ export function GameShell({
               onClick={() => fullscreen.toggleFullscreen(true)}
               aria-label={fullscreen.isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
               title={fullscreen.isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 transition hover:border-cyan-400/50 hover:text-white"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-700 bg-slate-900 text-slate-300 transition hover:border-cyan-400/50 hover:text-white"
             >
               {fullscreen.isFullscreen ? (
-                <Minimize2 className="h-3.5 w-3.5" />
+                <Minimize2 className="h-3 w-3" />
               ) : (
-                <Maximize2 className="h-3.5 w-3.5" />
+                <Maximize2 className="h-3 w-3" />
               )}
             </button>
           )}
@@ -175,16 +141,23 @@ export function GameShell({
             onClick={onLeaveRoom}
             aria-label="Leave room"
             title="Leave room"
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 text-[11px] font-bold text-rose-200 transition hover:bg-rose-500/20"
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/10 px-1.5 text-[10px] font-bold text-rose-200 transition hover:bg-rose-500/20"
           >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Leave</span>
+            <LogOut className="h-3 w-3" />
           </button>
         </div>
       </header>
 
-      {/* Full Remaining Viewport Area — never overlapped by top bar */}
-      <main className="relative min-h-0 flex-1 overflow-hidden">{children}</main>
+      {/* Full Remaining Game Stage */}
+      <main
+        className="relative min-h-0 flex-1 overflow-hidden"
+        style={{
+          paddingLeft: 'env(safe-area-inset-left)',
+          paddingRight: 'env(safe-area-inset-right)',
+        }}
+      >
+        {children}
+      </main>
     </div>
   );
 }

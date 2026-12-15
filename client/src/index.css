@@ -16,6 +16,12 @@
   }
 }
 
+.arena-viewport {
+  height: 100svh;
+  height: 100dvh;
+  width: 100vw;
+}
+
 .arena-touch-lock {
   touch-action: none;
   user-select: none;

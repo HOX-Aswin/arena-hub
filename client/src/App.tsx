@@ -297,6 +297,7 @@ export default function App() {
         />
       ) : GameComponent ? (
         <GameComponent
+          key={`${activeGameId}-${tournamentState?.currentGameIndex ?? 0}`}
           roomCode={roomCode}
           gameId={activeGameId}
           playerId={playerId}

@@ -2,6 +2,15 @@ import type { ComponentType } from 'react';
 import type { RoomLifecycleState, RoomPlayerInfo } from '@shared/protocol';
 import type { ConnectionState } from '../net/wsClient';
 import type { FullscreenControls } from '../hooks/useFullscreen';
+import { BidAndBluffView } from './BidAndBluffView';
+import { ColorFloodView } from './ColorFloodView';
+import { GravityWellsView } from './GravityWellsView';
+import { MirrorTraceView } from './MirrorTraceView';
+import { PathfinderView } from './PathfinderView';
+import { RicochetDuelView } from './RicochetDuelView';
+import { SplitOrStealView } from './SplitOrStealView';
+import { SpyAmongPixelsView } from './SpyAmongPixelsView';
+import { TileCollapseView } from './TileCollapseView';
 
 export interface GameComponentProps {
   roomCode: string;
@@ -22,7 +31,17 @@ export interface GameComponentProps {
  * Matches server GameRegistry: adding a new game only requires registering
  * its React view/Canvas component here alongside its server BaseGameRoom subclass.
  */
-const CLIENT_GAME_COMPONENTS: Record<string, ComponentType<GameComponentProps>> = {};
+const CLIENT_GAME_COMPONENTS: Record<string, ComponentType<GameComponentProps>> = {
+  'gravity-wells': GravityWellsView,
+  'tile-collapse': TileCollapseView,
+  'ricochet-duel': RicochetDuelView,
+  'split-or-steal': SplitOrStealView,
+  'spy-among-pixels': SpyAmongPixelsView,
+  'bid-and-bluff': BidAndBluffView,
+  pathfinder: PathfinderView,
+  'color-flood': ColorFloodView,
+  'mirror-trace': MirrorTraceView,
+};
 
 export function getGameComponent(gameId: string): ComponentType<GameComponentProps> | null {
   return CLIENT_GAME_COMPONENTS[gameId] ?? null;

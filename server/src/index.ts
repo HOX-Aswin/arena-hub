@@ -2,16 +2,52 @@ import http from 'node:http';
 import cors from 'cors';
 import express from 'express';
 import { WebSocketServer } from 'ws';
-import { GameRegistry } from './core/GameRegistry.js';
+import { ARENA_GAMES_CATALOG } from '../../shared/arenaCatalog.js';
+import { GameRegistry, type GameRoomOverrides } from './core/GameRegistry.js';
 import { RoomManager } from './core/RoomManager.js';
+import { BidAndBluffRoom } from './rooms/BidAndBluffRoom.js';
+import { ColorFloodRoom } from './rooms/ColorFloodRoom.js';
+import { GravityWellsRoom } from './rooms/GravityWellsRoom.js';
+import { MirrorTraceRoom } from './rooms/MirrorTraceRoom.js';
+import { PathfinderRoom } from './rooms/PathfinderRoom.js';
+import { RicochetDuelRoom } from './rooms/RicochetDuelRoom.js';
+import { SplitOrStealRoom } from './rooms/SplitOrStealRoom.js';
+import { SpyAmongPixelsRoom } from './rooms/SpyAmongPixelsRoom.js';
+import { TileCollapseRoom } from './rooms/TileCollapseRoom.js';
 
 const PORT = Number(process.env.PORT) || 3001;
 const HOST = '0.0.0.0';
 const CLIENT_URL = process.env.CLIENT_URL?.trim();
 
 const registry = new GameRegistry();
-// Register upcoming game plug-ins here:
-// registry.register(gameMetadata, (roomCode, onEmpty, overrides) => new MyGameRoom(roomCode, onEmpty, overrides));
+
+const ROOM_FACTORIES = {
+  'gravity-wells': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new GravityWellsRoom(code, onEmpty, o),
+  'tile-collapse': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new TileCollapseRoom(code, onEmpty, o),
+  'ricochet-duel': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new RicochetDuelRoom(code, onEmpty, o),
+  'split-or-steal': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new SplitOrStealRoom(code, onEmpty, o),
+  'spy-among-pixels': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new SpyAmongPixelsRoom(code, onEmpty, o),
+  'bid-and-bluff': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new BidAndBluffRoom(code, onEmpty, o),
+  pathfinder: (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new PathfinderRoom(code, onEmpty, o),
+  'color-flood': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new ColorFloodRoom(code, onEmpty, o),
+  'mirror-trace': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new MirrorTraceRoom(code, onEmpty, o),
+} as const;
+
+for (const meta of ARENA_GAMES_CATALOG) {
+  const factory = ROOM_FACTORIES[meta.id as keyof typeof ROOM_FACTORIES];
+  if (factory) {
+    registry.register(meta, factory);
+  }
+}
 
 const roomManager = new RoomManager(registry);
 
