@@ -1,23 +1,21 @@
 import {
   decodeError,
-  decodeGameEvent,
   decodePong,
   decodeRoomPlayers,
-  decodeSnapshot,
+  decodeServerGamePayload,
+  decodeStateSync,
   decodeWelcome,
+  encodeClientGamePayload,
   encodeCreateRoom,
-  encodeInput,
   encodeJoinRoom,
   encodePing,
   encodeSimpleCommand,
   getPacketType,
   PacketType,
   type ErrorMessage,
-  type GameEvent,
-  type GameSnapshot,
-  type InputState,
+  type GamePayloadMessage,
   type RoomPlayersMessage,
-  type SnapshotPlayer,
+  type StateSyncMessage,
   type WelcomeMessage,
 } from '@shared/protocol';
 import { getWsUrl } from '../config/env';
@@ -29,8 +27,8 @@ export interface WsClientListeners {
   onPingUpdate?: (pingMs: number) => void;
   onWelcome?: (msg: WelcomeMessage) => void;
   onRoomPlayers?: (msg: RoomPlayersMessage) => void;
-  onSnapshot?: (snap: GameSnapshot) => void;
-  onGameEvent?: (ev: GameEvent) => void;
+  onStateSync?: (state: StateSyncMessage) => void;
+  onGamePayload?: (msg: GamePayloadMessage) => void;
   onError?: (err: ErrorMessage) => void;
 }
 
@@ -44,8 +42,6 @@ class WsClient {
   private connectionState: ConnectionState = 'disconnected';
   private pingSamples: number[] = [];
   private smoothedPingMs: number | null = null;
-  private lastSnapshotPlayers = new Map<number, SnapshotPlayer>();
-  private lastFullSnapshot: GameSnapshot | null = null;
   private listeners = new Set<WsClientListeners>();
   private intentionallyClosed = false;
 
@@ -57,17 +53,13 @@ class WsClient {
     this.intentionallyClosed = false;
     this.setConnectionState('connecting');
 
-    const wsUrl = getWsUrl();
-
-    const ws = new WebSocket(wsUrl);
+    const ws = new WebSocket(getWsUrl());
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
 
     ws.onopen = () => {
       this.pingSamples = [];
       this.smoothedPingMs = null;
-      this.lastSnapshotPlayers.clear();
-      this.lastFullSnapshot = null;
       this.setConnectionState('connected');
       this.sendPing();
       this.startPingLoop();
@@ -129,9 +121,6 @@ class WsClient {
     if (this.smoothedPingMs !== null) {
       listener.onPingUpdate?.(Math.round(this.smoothedPingMs));
     }
-    if (this.lastFullSnapshot) {
-      listener.onSnapshot?.(this.lastFullSnapshot);
-    }
     return () => {
       this.listeners.delete(listener);
     };
@@ -153,8 +142,8 @@ class WsClient {
     this.sendBinary(encodeJoinRoom(roomCode, playerName));
   }
 
-  public sendInput(input: InputState): void {
-    this.sendBinary(encodeInput(input));
+  public sendGamePayload(subType: number, payload: Uint8Array): void {
+    this.sendBinary(encodeClientGamePayload(subType, payload));
   }
 
   public startMatch(): void {
@@ -166,8 +155,6 @@ class WsClient {
   }
 
   public leaveRoom(): void {
-    this.lastSnapshotPlayers.clear();
-    this.lastFullSnapshot = null;
     this.sendBinary(encodeSimpleCommand(PacketType.C_LEAVE_ROOM));
   }
 
@@ -185,57 +172,23 @@ class WsClient {
     const type = getPacketType(buf);
     switch (type) {
       case PacketType.S_WELCOME: {
-        this.lastSnapshotPlayers.clear();
-        this.lastFullSnapshot = null;
         const msg = decodeWelcome(buf);
         for (const l of this.listeners) l.onWelcome?.(msg);
         break;
       }
       case PacketType.S_ROOM_PLAYERS: {
         const msg = decodeRoomPlayers(buf);
-        const activeIds = new Set(msg.players.map((p) => p.id));
-        for (const existingId of this.lastSnapshotPlayers.keys()) {
-          if (!activeIds.has(existingId)) {
-            this.lastSnapshotPlayers.delete(existingId);
-          }
-        }
         for (const l of this.listeners) l.onRoomPlayers?.(msg);
         break;
       }
-      case PacketType.S_SNAPSHOT: {
-        const deltaSnap = decodeSnapshot(buf);
-        if (deltaSnap.serverTick === 0 && deltaSnap.players.length === 0) {
-          break;
-        }
-
-        // Merge incoming quantized tuples onto persistent player map
-        for (const p of deltaSnap.players) {
-          if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
-          const prev = this.lastSnapshotPlayers.get(p.id);
-          this.lastSnapshotPlayers.set(p.id, prev ? { ...prev, ...p } : { ...p });
-        }
-
-        // Only prune missing players on explicit keyframe sync
-        if (deltaSnap.isKeyframe && deltaSnap.players.length > 0) {
-          const keyframeIds = new Set(deltaSnap.players.map((p) => p.id));
-          for (const existingId of this.lastSnapshotPlayers.keys()) {
-            if (!keyframeIds.has(existingId)) {
-              this.lastSnapshotPlayers.delete(existingId);
-            }
-          }
-        }
-
-        const fullSnap: GameSnapshot = {
-          ...deltaSnap,
-          players: Array.from(this.lastSnapshotPlayers.values(), (p) => ({ ...p })),
-        };
-        this.lastFullSnapshot = fullSnap;
-        for (const l of this.listeners) l.onSnapshot?.(fullSnap);
+      case PacketType.S_STATE_SYNC: {
+        const state = decodeStateSync(buf);
+        for (const l of this.listeners) l.onStateSync?.(state);
         break;
       }
-      case PacketType.S_GAME_EVENT: {
-        const ev = decodeGameEvent(buf);
-        for (const l of this.listeners) l.onGameEvent?.(ev);
+      case PacketType.S_GAME_PAYLOAD: {
+        const msg = decodeServerGamePayload(buf);
+        for (const l of this.listeners) l.onGamePayload?.(msg);
         break;
       }
       case PacketType.S_ERROR: {

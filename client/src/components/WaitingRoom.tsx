@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy, Crown, LogOut, Play, Users } from 'lucide-react';
-import { getGameById } from '@shared/games';
-import { PLAYER_PALETTE } from '@shared/arenaPhysics';
+import { PLAYER_PALETTE, type GameMetadata } from '@shared/games';
 import type { RoomPlayerInfo } from '@shared/protocol';
 import type { ConnectionState } from '../net/wsClient';
 import { PingBadge } from './PingBadge';
@@ -9,6 +8,7 @@ import { PingBadge } from './PingBadge';
 interface WaitingRoomProps {
   roomCode: string;
   gameId: string;
+  game?: GameMetadata;
   playerId: number;
   hostId: number;
   players: RoomPlayerInfo[];
@@ -22,6 +22,7 @@ interface WaitingRoomProps {
 export function WaitingRoom({
   roomCode,
   gameId,
+  game,
   playerId,
   hostId,
   players,
@@ -32,9 +33,8 @@ export function WaitingRoom({
   onLeaveRoom,
 }: WaitingRoomProps) {
   const [copied, setCopied] = useState(false);
-  const game = getGameById(gameId);
   const minPlayers = game?.minPlayers ?? 2;
-  const maxPlayers = game?.maxPlayers ?? 6;
+  const maxPlayers = game?.maxPlayers ?? 8;
   const isHost = playerId === hostId;
   const canStart = isHost && players.length >= minPlayers;
 
@@ -140,17 +140,21 @@ export function WaitingRoom({
             <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">
               {game?.name ?? 'Match Briefing'}
             </h2>
-            <p className="text-xs leading-relaxed text-slate-400">{game?.description}</p>
-            <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Controls
-              </div>
-              {game?.controls.map((c) => (
-                <div key={c} className="font-mono text-xs text-cyan-200">
-                  {c}
+            <p className="text-xs leading-relaxed text-slate-400">
+              {game?.description ?? 'Ready to begin once all players have joined the room.'}
+            </p>
+            {game && game.controls.length > 0 && (
+              <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Controls
                 </div>
-              ))}
-            </div>
+                {game.controls.map((c) => (
+                  <div key={c} className="font-mono text-xs text-cyan-200">
+                    {c}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="space-y-2.5">
@@ -166,8 +170,8 @@ export function WaitingRoom({
                 </button>
                 {!canStart && (
                   <p className="text-center text-xs text-amber-300/90">
-                    Waiting for at least {minPlayers} players. Open{' '}
-                    <code className="font-mono text-cyan-300">/# {roomCode}</code> in another tab to test!
+                    Waiting for at least {minPlayers} players. Share{' '}
+                    <code className="font-mono text-cyan-300">/#{roomCode}</code> to invite players.
                   </p>
                 )}
               </>

@@ -1,7 +1,7 @@
 import WebSocket from 'ws';
 import {
+  decodeClientGamePayload,
   decodeCreateRoom,
-  decodeInput,
   decodeJoinRoom,
   decodePing,
   encodeError,
@@ -80,7 +80,7 @@ export class RoomManager {
         const { gameId, playerName } = decodeCreateRoom(buf);
         const game = this.registry.get(gameId);
         if (!game) {
-          this.sendError(session.ws, 404, `Game "${gameId}" is not available yet.`);
+          this.sendError(session.ws, 404, `Game "${gameId}" is not registered yet.`);
           return;
         }
         this.detachFromRoom(session);
@@ -116,10 +116,10 @@ export class RoomManager {
         break;
       }
 
-      case PacketType.C_INPUT: {
-        if (!session.room || session.playerId === 0 || buf.byteLength < 6) return;
-        const input = decodeInput(buf);
-        session.room.handleInput(session.playerId, input);
+      case PacketType.C_GAME_PAYLOAD: {
+        if (!session.room || session.playerId === 0 || buf.byteLength < 4) return;
+        const { subType, payload } = decodeClientGamePayload(buf);
+        session.room.handlePlayerPayload(session.playerId, subType, payload);
         break;
       }
 

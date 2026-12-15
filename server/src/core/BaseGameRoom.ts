@@ -1,29 +1,29 @@
 import WebSocket from 'ws';
 import {
+  DEFAULT_COUNTDOWN_SEC,
+  DEFAULT_MATCH_DURATION_SEC,
+} from '../../../shared/games.js';
+import {
   encodeError,
-  encodeGameEvent,
   encodeRoomPlayers,
-  encodeSnapshot,
+  encodeServerGamePayload,
+  encodeStateSync,
   encodeWelcome,
-  quantizePlayer,
   RoomLifecycleState,
-  type GameEvent,
-  type GameSnapshot,
-  type InputState,
-  type QuantizedPlayerTuple,
   type RoomPlayerInfo,
 } from '../../../shared/protocol.js';
-import {
-  COUNTDOWN_DURATION_SEC,
-  FIXED_DT,
-  INTERP_DELAY_MS,
-  MATCH_DURATION_SEC,
-  PLAYER_RADIUS,
-  SERVER_TICK_HZ,
-  SNAPSHOT_HZ,
-} from '../../../shared/arenaPhysics.js';
 
-export interface PlayerHitboxSnapshot {
+export interface ConnectedPlayer {
+  id: number;
+  name: string;
+  colorIndex: number;
+  ws: WebSocket;
+  connected: boolean;
+  score: number;
+  tags: number;
+}
+
+export interface PlayerHistorySnapshot {
   id: number;
   x: number;
   y: number;
@@ -34,20 +34,7 @@ export interface PlayerHitboxSnapshot {
 
 export interface TimestampedHistoryFrame {
   timestamp: number;
-  players: Map<number, PlayerHitboxSnapshot>;
-}
-
-export interface ConnectedPlayer {
-  id: number;
-  name: string;
-  colorIndex: number;
-  ws: WebSocket;
-  connected: boolean;
-  score: number;
-  tags: number;
-  lastProcessedInputSeq: number;
-  inputQueue: InputState[];
-  latestInput: InputState;
+  players: Map<number, PlayerHistorySnapshot>;
 }
 
 export interface RoomOptions {
@@ -57,13 +44,16 @@ export interface RoomOptions {
   maxPlayers: number;
   countdownSeconds?: number;
   matchDurationSeconds?: number;
+  tickHz?: number;
+  snapshotHz?: number;
   onEmpty: (roomCode: string) => void;
 }
 
 /**
  * Abstract hub room abstraction handling player lifecycle, host assignment,
  * state machine transitions (LOBBY -> COUNTDOWN -> PLAYING -> GAME_OVER),
- * 30 Hz fixed simulation loop, and 20 Hz binary snapshot broadcast.
+ * event-driven or fixed-tick simulation loops, state sync broadcasts,
+ * and a 350ms circular history buffer for lag compensation.
  */
 export abstract class BaseGameRoom {
   public readonly roomCode: string;
@@ -74,6 +64,8 @@ export abstract class BaseGameRoom {
 
   protected readonly countdownDuration: number;
   protected readonly matchDuration: number;
+  protected readonly tickHz: number;
+  protected readonly snapshotHz: number;
   private readonly onEmpty: (roomCode: string) => void;
 
   protected players = new Map<number, ConnectedPlayer>();
@@ -82,7 +74,6 @@ export abstract class BaseGameRoom {
   protected stateTimer = 0;
   protected serverTick = 0;
 
-  private static readonly KEYFRAME_INTERVAL_TICKS = 30;
   private static readonly HISTORY_WINDOW_MS = 350;
   private static readonly MAX_HISTORY_FRAMES = 12;
   private static readonly MAX_REWIND_MS = 250;
@@ -94,12 +85,7 @@ export abstract class BaseGameRoom {
   private accumulator = 0;
   private destroyed = false;
 
-  // Delta compression tracking
-  private lastSentQuantized = new Map<number, QuantizedPlayerTuple>();
-  private snapshotBroadcastCount = 0;
-  private forceKeyframe = true;
-
-  // Circular lag-compensation history buffer (~350ms / 12 ticks)
+  // Circular lag-compensation history buffer (~350ms / 12 frames)
   private historyBuffer: TimestampedHistoryFrame[] = [];
   private historyWriteIdx = 0;
   private historyCount = 0;
@@ -109,8 +95,10 @@ export abstract class BaseGameRoom {
     this.gameId = options.gameId;
     this.minPlayers = options.minPlayers;
     this.maxPlayers = options.maxPlayers;
-    this.countdownDuration = options.countdownSeconds ?? COUNTDOWN_DURATION_SEC;
-    this.matchDuration = options.matchDurationSeconds ?? MATCH_DURATION_SEC;
+    this.countdownDuration = options.countdownSeconds ?? DEFAULT_COUNTDOWN_SEC;
+    this.matchDuration = options.matchDurationSeconds ?? DEFAULT_MATCH_DURATION_SEC;
+    this.tickHz = options.tickHz ?? 20;
+    this.snapshotHz = options.snapshotHz ?? 20;
     this.onEmpty = options.onEmpty;
   }
 
@@ -169,9 +157,6 @@ export abstract class BaseGameRoom {
       connected: true,
       score: 0,
       tags: 0,
-      lastProcessedInputSeq: 0,
-      inputQueue: [],
-      latestInput: { seq: 0, up: false, down: false, left: false, right: false, dash: false },
     };
 
     this.players.set(id, player);
@@ -194,7 +179,6 @@ export abstract class BaseGameRoom {
     );
 
     this.broadcastRoomPlayers();
-    this.forceKeyframe = true;
     this.ensureLoopsRunning();
     return player;
   }
@@ -204,8 +188,6 @@ export abstract class BaseGameRoom {
     if (!player) return;
 
     this.players.delete(playerId);
-    this.lastSentQuantized.delete(playerId);
-    this.forceKeyframe = true;
     this.onPlayerLeftRoom(player);
 
     if (this.players.size === 0) {
@@ -214,50 +196,27 @@ export abstract class BaseGameRoom {
       return;
     }
 
-    // Reassign host if needed
     if (this.hostId === playerId) {
       const nextHost = this.players.values().next().value;
       this.hostId = nextHost ? nextHost.id : 0;
     }
 
-    // End active match if fewer than minPlayers remain
     if (
       (this.state === RoomLifecycleState.COUNTDOWN || this.state === RoomLifecycleState.PLAYING) &&
       this.players.size < this.minPlayers
     ) {
       this.state = RoomLifecycleState.GAME_OVER;
       this.stateTimer = 0;
-      this.broadcastSnapshot(true);
+      this.broadcastStateSync();
     }
 
     this.broadcastRoomPlayers();
   }
 
-  public handleInput(playerId: number, input: InputState): void {
+  public handlePlayerPayload(playerId: number, subType: number, payload: Uint8Array): void {
     const player = this.players.get(playerId);
     if (!player) return;
-
-    // Drop duplicate or out-of-order stale sequence numbers
-    if (input.seq <= player.lastProcessedInputSeq) return;
-
-    // During COUNTDOWN, track live held directional state & ack sequence directly
-    // while gating movement/dash until PLAYING begins.
-    if (this.state === RoomLifecycleState.COUNTDOWN) {
-      player.lastProcessedInputSeq = input.seq;
-      player.latestInput = { ...input, dash: false };
-      return;
-    }
-
-    if (this.state !== RoomLifecycleState.PLAYING) return;
-
-    const lastQueued = player.inputQueue[player.inputQueue.length - 1];
-    if (lastQueued && input.seq <= lastQueued.seq) return;
-
-    // Bound queue to prevent memory abuse on bursts
-    if (player.inputQueue.length >= 30) {
-      player.inputQueue.shift();
-    }
-    player.inputQueue.push(input);
+    this.onPlayerPayload(player, subType, payload);
   }
 
   public requestStartMatch(requesterId: number): void {
@@ -281,29 +240,16 @@ export abstract class BaseGameRoom {
     for (const player of this.players.values()) {
       player.score = 0;
       player.tags = 0;
-      player.lastProcessedInputSeq = 0;
-      player.inputQueue.length = 0;
-      player.latestInput = {
-        seq: 0,
-        up: false,
-        down: false,
-        left: false,
-        right: false,
-        dash: false,
-      };
     }
 
     this.state = RoomLifecycleState.COUNTDOWN;
     this.stateTimer = this.countdownDuration;
-    this.lastSentQuantized.clear();
-    this.snapshotBroadcastCount = 0;
     this.historyBuffer = [];
     this.historyWriteIdx = 0;
     this.historyCount = 0;
-    this.forceKeyframe = true;
     this.onMatchPrepare();
     this.broadcastRoomPlayers();
-    this.broadcastSnapshot(true);
+    this.broadcastStateSync();
   }
 
   public requestReturnToLobby(requesterId: number): void {
@@ -319,24 +265,21 @@ export abstract class BaseGameRoom {
     for (const player of this.players.values()) {
       player.score = 0;
       player.tags = 0;
-      player.lastProcessedInputSeq = 0;
-      player.inputQueue.length = 0;
-      player.latestInput = {
-        seq: 0,
-        up: false,
-        down: false,
-        left: false,
-        right: false,
-        dash: false,
-      };
     }
-    this.lastSentQuantized.clear();
     this.historyBuffer = [];
     this.historyWriteIdx = 0;
     this.historyCount = 0;
-    this.forceKeyframe = true;
     this.onReturnToLobby();
     this.broadcastRoomPlayers();
+  }
+
+  protected endMatch(): void {
+    if (this.state === RoomLifecycleState.GAME_OVER) return;
+    this.stateTimer = 0;
+    this.state = RoomLifecycleState.GAME_OVER;
+    this.onMatchEnd();
+    this.broadcastRoomPlayers();
+    this.broadcastStateSync();
   }
 
   protected broadcastRoomPlayers(): void {
@@ -349,80 +292,45 @@ export abstract class BaseGameRoom {
     this.broadcastBinary(buf);
   }
 
-  protected broadcastSnapshot(forceKeyframeOverride = false): void {
-    const snap = this.buildSnapshot();
-    this.recordHistoryFrame(snap);
-
-    const isKeyframe =
-      forceKeyframeOverride ||
-      this.forceKeyframe ||
-      this.snapshotBroadcastCount % BaseGameRoom.KEYFRAME_INTERVAL_TICKS === 0;
-
-    this.snapshotBroadcastCount++;
-    this.forceKeyframe = false;
-
-    if (isKeyframe) {
-      this.lastSentQuantized.clear();
-      for (const p of snap.players) {
-        this.lastSentQuantized.set(p.id, quantizePlayer(p));
-      }
-      this.broadcastBinary(encodeSnapshot({ ...snap, isKeyframe: true }), true);
-      return;
-    }
-
-    const changedPlayers = [];
-    for (const p of snap.players) {
-      const nextQ = quantizePlayer(p);
-      const prevQ = this.lastSentQuantized.get(p.id);
-      if (
-        !prevQ ||
-        prevQ[1] !== nextQ[1] ||
-        prevQ[2] !== nextQ[2] ||
-        prevQ[3] !== nextQ[3] ||
-        prevQ[4] !== nextQ[4] ||
-        prevQ[5] !== nextQ[5] ||
-        prevQ[6] !== nextQ[6] ||
-        prevQ[8] !== nextQ[8]
-      ) {
-        this.lastSentQuantized.set(p.id, nextQ);
-        changedPlayers.push(p);
-      }
-    }
-
-    this.broadcastBinary(
-      encodeSnapshot({
-        ...snap,
-        isKeyframe: false,
-        players: changedPlayers,
-      }),
-      true
-    );
+  protected broadcastStateSync(): void {
+    const buf = encodeStateSync({
+      serverTick: this.serverTick,
+      serverTimeMs: Date.now(),
+      gameState: this.state,
+      stateTimeRemaining: Math.max(0, this.stateTimer),
+      payload: this.buildStatePayload(),
+    });
+    this.broadcastBinary(buf, true);
   }
 
-  protected getPlayerHitboxRadius(): number {
-    return PLAYER_RADIUS;
+  protected broadcastGamePayload(subType: number, actorId: number, payload: Uint8Array): void {
+    this.broadcastBinary(encodeServerGamePayload({ subType, actorId, payload }));
   }
 
-  private recordHistoryFrame(snap: GameSnapshot): void {
-    if (snap.gameState !== RoomLifecycleState.PLAYING) return;
-    const radius = this.getPlayerHitboxRadius();
-    const playersMap = new Map<number, PlayerHitboxSnapshot>();
-    for (const p of snap.players) {
-      playersMap.set(p.id, {
-        id: p.id,
-        x: p.x,
-        y: p.y,
-        vx: p.vx,
-        vy: p.vy,
-        radius,
-      });
+  protected sendGamePayload(
+    ws: WebSocket,
+    subType: number,
+    actorId: number,
+    payload: Uint8Array
+  ): void {
+    this.sendBinary(ws, encodeServerGamePayload({ subType, actorId, payload }));
+  }
+
+  /**
+   * Records a timestamped frame of player positions into the 350ms circular buffer
+   * for lag-compensated hit validation in real-time games.
+   */
+  protected recordHistoryFrame(
+    players: ReadonlyArray<PlayerHistorySnapshot>,
+    timestamp: number = Date.now()
+  ): void {
+    if (this.state !== RoomLifecycleState.PLAYING) return;
+    const playersMap = new Map<number, PlayerHistorySnapshot>();
+    for (const p of players) {
+      playersMap.set(p.id, { ...p });
     }
 
-    const frame: TimestampedHistoryFrame = {
-      timestamp: snap.serverTimeMs,
-      players: playersMap,
-    };
-
+    const frame: TimestampedHistoryFrame = { timestamp, players: playersMap };
     if (this.historyBuffer.length < BaseGameRoom.MAX_HISTORY_FRAMES) {
       this.historyBuffer.push(frame);
       this.historyCount = this.historyBuffer.length;
@@ -434,24 +342,22 @@ export abstract class BaseGameRoom {
   }
 
   /**
-   * Rewinds player hitbox positions for server-side lag compensation (max 250ms).
-   * Used by hit-scan/projectile games (e.g. Neon Tanks, Quick Draw) to validate hits
-   * against where targets were on the shooter's screen.
+   * Rewinds player hitbox positions (clamped to max 250ms) for lag-compensated
+   * hit registration against where targets appeared on the shooter's screen.
    */
   public getRewoundPositions(
     clientTimestamp: number,
     clientPingMs: number
-  ): Map<number, PlayerHitboxSnapshot> {
+  ): Map<number, PlayerHistorySnapshot> {
     const now = Date.now();
     const halfRtt = Math.max(0, clientPingMs) * 0.5;
     const rawRewindMs =
       clientTimestamp > 0 && clientTimestamp <= now && now - clientTimestamp <= 1000
         ? Math.max(now - clientTimestamp, halfRtt)
-        : halfRtt + INTERP_DELAY_MS;
+        : halfRtt;
     const clampedRewindMs = Math.min(BaseGameRoom.MAX_REWIND_MS, Math.max(0, rawRewindMs));
     const targetTime = now - clampedRewindMs;
 
-    // Collect valid frames within the 350ms history window in chronological order
     const minValidTs = now - BaseGameRoom.HISTORY_WINDOW_MS;
     const frames: TimestampedHistoryFrame[] = [];
     for (let i = 0; i < this.historyCount; i++) {
@@ -466,18 +372,11 @@ export abstract class BaseGameRoom {
     }
 
     if (frames.length === 0) {
-      const fallback = new Map<number, PlayerHitboxSnapshot>();
-      const radius = this.getPlayerHitboxRadius();
-      for (const p of this.buildSnapshot().players) {
-        fallback.set(p.id, { id: p.id, x: p.x, y: p.y, vx: p.vx, vy: p.vy, radius });
-      }
-      return fallback;
+      return new Map();
     }
-
     if (targetTime <= frames[0].timestamp) {
       return new Map(frames[0].players);
     }
-
     const latest = frames[frames.length - 1];
     if (targetTime >= latest.timestamp) {
       return new Map(latest.players);
@@ -495,7 +394,7 @@ export abstract class BaseGameRoom {
 
     const span = f1.timestamp - f0.timestamp;
     const alpha = span > 0.001 ? Math.max(0, Math.min(1, (targetTime - f0.timestamp) / span)) : 0;
-    const rewound = new Map<number, PlayerHitboxSnapshot>();
+    const rewound = new Map<number, PlayerHistorySnapshot>();
 
     for (const [id, p1] of f1.players.entries()) {
       const p0 = f0.players.get(id);
@@ -516,10 +415,6 @@ export abstract class BaseGameRoom {
     return rewound;
   }
 
-  protected emitGameEvent(event: GameEvent): void {
-    this.broadcastBinary(encodeGameEvent(event));
-  }
-
   protected broadcastBinary(buf: ArrayBuffer, dropIfBackpressured = false): void {
     for (const player of this.players.values()) {
       if (player.ws.readyState === WebSocket.OPEN) {
@@ -538,34 +433,35 @@ export abstract class BaseGameRoom {
   }
 
   private ensureLoopsRunning(): void {
-    if (this.tickInterval) return;
+    if (this.tickInterval || this.tickHz <= 0) return;
 
+    const fixedDt = 1 / this.tickHz;
     this.lastTickTime = performance.now();
-    // 30 Hz fixed simulation loop (with accumulator for drift stability)
-    const tickMs = Math.round(1000 / SERVER_TICK_HZ);
+    const tickMs = Math.max(10, Math.round(1000 / this.tickHz));
     this.tickInterval = setInterval(() => {
       const now = performance.now();
       const elapsedSec = Math.min(0.25, (now - this.lastTickTime) / 1000);
       this.lastTickTime = now;
       this.accumulator += elapsedSec;
 
-      while (this.accumulator >= FIXED_DT) {
-        this.stepServerTick(FIXED_DT);
-        this.accumulator -= FIXED_DT;
+      while (this.accumulator >= fixedDt) {
+        this.stepServerTick(fixedDt);
+        this.accumulator -= fixedDt;
       }
     }, tickMs);
 
-    // 25 Hz separated network snapshot broadcast (decoupled from 30 Hz physics tick)
-    const snapMs = Math.round(1000 / SNAPSHOT_HZ);
-    this.snapshotInterval = setInterval(() => {
-      if (
-        this.state === RoomLifecycleState.COUNTDOWN ||
-        this.state === RoomLifecycleState.PLAYING ||
-        this.state === RoomLifecycleState.GAME_OVER
-      ) {
-        this.broadcastSnapshot();
-      }
-    }, snapMs);
+    if (this.snapshotHz > 0) {
+      const snapMs = Math.max(16, Math.round(1000 / this.snapshotHz));
+      this.snapshotInterval = setInterval(() => {
+        if (
+          this.state === RoomLifecycleState.COUNTDOWN ||
+          this.state === RoomLifecycleState.PLAYING ||
+          this.state === RoomLifecycleState.GAME_OVER
+        ) {
+          this.broadcastStateSync();
+        }
+      }, snapMs);
+    }
   }
 
   private stepServerTick(dt: number): void {
@@ -578,7 +474,7 @@ export abstract class BaseGameRoom {
         this.stateTimer = this.matchDuration;
         this.onMatchStart();
         this.broadcastRoomPlayers();
-        this.broadcastSnapshot(true);
+        this.broadcastStateSync();
       }
       return;
     }
@@ -588,11 +484,7 @@ export abstract class BaseGameRoom {
       this.onTick(dt);
 
       if (this.stateTimer <= 0) {
-        this.stateTimer = 0;
-        this.state = RoomLifecycleState.GAME_OVER;
-        this.onMatchEnd();
-        this.broadcastRoomPlayers();
-        this.broadcastSnapshot(true);
+        this.endMatch();
       }
     }
   }
@@ -612,10 +504,15 @@ export abstract class BaseGameRoom {
 
   protected abstract onPlayerJoinedRoom(player: ConnectedPlayer): void;
   protected abstract onPlayerLeftRoom(player: ConnectedPlayer): void;
+  protected abstract onPlayerPayload(
+    player: ConnectedPlayer,
+    subType: number,
+    payload: Uint8Array
+  ): void;
   protected abstract onMatchPrepare(): void;
   protected abstract onMatchStart(): void;
   protected abstract onTick(dt: number): void;
   protected abstract onMatchEnd(): void;
   protected abstract onReturnToLobby(): void;
-  protected abstract buildSnapshot(): GameSnapshot;
+  protected abstract buildStatePayload(): Uint8Array;
 }

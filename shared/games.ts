@@ -13,48 +13,23 @@ export interface GameMetadata {
   controls: string[];
 }
 
-export const GAME_CATALOG: GameMetadata[] = [
-  {
-    id: 'arena-dash',
-    name: 'Arena Dash',
-    tagline: 'Top-Down Bumper Battle & Tag',
-    description:
-      'Seize the central Energy Orb and hold it to rack up points, or dash-slam into the carrier to steal the crown before the 90s clock expires.',
-    minPlayers: 2,
-    maxPlayers: 6,
-    status: 'active',
-    accentColor: '#00f5d4',
-    badge: 'PLAYABLE',
-    controls: ['WASD / Arrows: Move', 'Space / Shift: Dash'],
-  },
-  {
-    id: 'neon-tanks',
-    name: 'Neon Tanks',
-    tagline: 'Ricochet Laser Combat',
-    description:
-      'Tactical top-down tank skirmishes with bank-shot plasma shells, destructible cover, and shield pickups.',
-    minPlayers: 2,
-    maxPlayers: 4,
-    status: 'coming_soon',
-    accentColor: '#f72585',
-    badge: 'COMING SOON',
-    controls: ['WASD: Drive', 'Mouse: Aim & Fire'],
-  },
-  {
-    id: 'quick-draw',
-    name: 'Quick Draw',
-    tagline: 'Zero-Ping Reaction Duels',
-    description:
-      'High-noon cybernetic reflex showdown. Wait for the signal flash and fire within milliseconds.',
-    minPlayers: 2,
-    maxPlayers: 8,
-    status: 'coming_soon',
-    accentColor: '#ffd166',
-    badge: 'COMING SOON',
-    controls: ['Space / Click: Draw'],
-  },
+export const DEFAULT_COUNTDOWN_SEC = 3;
+export const DEFAULT_MATCH_DURATION_SEC = 90;
+
+export const PLAYER_PALETTE = [
+  { name: 'Cyan', fill: '#00f5d4', glow: 'rgba(0, 245, 212, 0.55)' },
+  { name: 'Magenta', fill: '#f72585', glow: 'rgba(247, 37, 133, 0.55)' },
+  { name: 'Amber', fill: '#ffd166', glow: 'rgba(255, 209, 102, 0.55)' },
+  { name: 'Violet', fill: '#9b5de5', glow: 'rgba(155, 93, 229, 0.55)' },
+  { name: 'Lime', fill: '#80ed99', glow: 'rgba(128, 237, 153, 0.55)' },
+  { name: 'Coral', fill: '#ff6b6b', glow: 'rgba(255, 107, 107, 0.55)' },
 ];
 
-export function getGameById(id: string): GameMetadata | undefined {
-  return GAME_CATALOG.find((g) => g.id === id);
+/**
+ * Dynamic catalog populated by registered game plug-ins.
+ */
+export const GAME_CATALOG: GameMetadata[] = [];
+
+export function getGameById(id: string, catalog: GameMetadata[] = GAME_CATALOG): GameMetadata | undefined {
+  return catalog.find((g) => g.id === id);
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Gamepad2, Loader2, Lock, Plus, ArrowRight, Sparkles, Users } from 'lucide-react';
-import { GAME_CATALOG, type GameMetadata } from '@shared/games';
+import { Gamepad2, Loader2, Lock, Plus, ArrowRight, Layers, Users } from 'lucide-react';
+import type { GameMetadata } from '@shared/games';
 import { fetchGamesCatalog, fetchServerHealth } from '../net/apiClient';
 import type { ConnectionState } from '../net/wsClient';
 import { PingBadge } from './PingBadge';
@@ -10,6 +10,7 @@ interface LobbyViewProps {
   onPlayerNameChange: (name: string) => void;
   selectedGameId: string;
   onSelectGame: (gameId: string) => void;
+  onGamesLoaded?: (games: GameMetadata[]) => void;
   joinCode: string;
   onJoinCodeChange: (code: string) => void;
   onCreateRoom: () => void;
@@ -24,6 +25,7 @@ export function LobbyView({
   onPlayerNameChange,
   selectedGameId,
   onSelectGame,
+  onGamesLoaded,
   joinCode,
   onJoinCodeChange,
   onCreateRoom,
@@ -32,7 +34,8 @@ export function LobbyView({
   pingMs,
   errorMsg,
 }: LobbyViewProps) {
-  const [games, setGames] = useState<GameMetadata[]>(GAME_CATALOG);
+  const [games, setGames] = useState<GameMetadata[]>([]);
+  const [gamesLoaded, setGamesLoaded] = useState<boolean>(false);
   const [activeRooms, setActiveRooms] = useState<number | null>(null);
   const [isWakingServer, setIsWakingServer] = useState<boolean>(false);
 
@@ -55,7 +58,6 @@ export function LobbyView({
           window.clearTimeout(slowTimer);
           const elapsed = performance.now() - startedAt;
           setActiveRooms(health.activeRooms);
-          // Clear waking badge once health resolves (briefly settle if cold start just completed)
           if (elapsed > 500) {
             window.setTimeout(() => {
               if (!cancelled) setIsWakingServer(false);
@@ -75,9 +77,18 @@ export function LobbyView({
 
     fetchGamesCatalog(controller.signal)
       .then((list) => {
-        if (!cancelled && list.length > 0) setGames(list);
+        if (cancelled) return;
+        setGames(list);
+        setGamesLoaded(true);
+        onGamesLoaded?.(list);
+        const firstActive = list.find((g) => g.status === 'active');
+        if (firstActive && !list.some((g) => g.id === selectedGameId && g.status === 'active')) {
+          onSelectGame(firstActive.id);
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setGamesLoaded(true);
+      });
 
     return () => {
       cancelled = true;
@@ -90,6 +101,7 @@ export function LobbyView({
   const isConnected = connectionState === 'connected';
   const cleanJoinCode = joinCode.trim().toUpperCase();
   const canSubmitName = playerName.trim().length > 0;
+  const hasActiveGame = games.some((g) => g.id === selectedGameId && g.status === 'active');
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-8 sm:px-6">
@@ -153,7 +165,7 @@ export function LobbyView({
           <div className="flex flex-wrap items-center gap-3">
             <button
               onClick={onCreateRoom}
-              disabled={!isConnected || !canSubmitName}
+              disabled={!isConnected || !canSubmitName || !hasActiveGame}
               className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-cyan-500/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Plus className="h-4 w-4" />
@@ -205,7 +217,7 @@ export function LobbyView({
         </div>
       </section>
 
-      {/* Game Selector Grid */}
+      {/* Dynamic Game Registry Selector */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
@@ -216,74 +228,87 @@ export function LobbyView({
             </p>
           </div>
           <span className="hidden items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900 px-3 py-1 text-xs text-slate-400 sm:inline-flex">
-            <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
-            {activeRooms !== null ? `${activeRooms} Active Rooms · ` : ''}1 Active · 2 Coming Soon
+            <Layers className="h-3.5 w-3.5 text-cyan-400" />
+            {activeRooms !== null ? `${activeRooms} Active Rooms · ` : ''}
+            {games.length} {games.length === 1 ? 'Module' : 'Modules'} Registered
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          {games.map((game) => {
-            const isActive = game.status === 'active';
-            const isSelected = selectedGameId === game.id;
+        {games.length === 0 ? (
+          <div
+            data-testid="empty-game-registry"
+            className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-800 bg-slate-950/60 px-6 py-12 text-center"
+          >
+            <Layers className="h-8 w-8 text-slate-500" />
+            <div className="text-sm font-semibold text-slate-200">
+              {gamesLoaded ? 'No games registered in GameRegistry yet' : 'Loading game registry...'}
+            </div>
+            <p className="max-w-md text-xs text-slate-500">
+              Register a <code className="text-slate-400">BaseGameRoom</code> subclass on the server and a matching component in the client registry to make it playable here.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {games.map((game) => {
+              const isActive = game.status === 'active';
+              const isSelected = selectedGameId === game.id;
 
-            return (
-              <button
-                key={game.id}
-                type="button"
-                disabled={!isActive}
-                onClick={() => isActive && onSelectGame(game.id)}
-                className={`group relative flex flex-col justify-between rounded-2xl border p-5 text-left transition ${
-                  isActive
-                    ? isSelected
-                      ? 'border-cyan-400/70 bg-slate-900/90 shadow-xl shadow-cyan-500/10'
-                      : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
-                    : 'cursor-not-allowed border-slate-800/60 bg-slate-950/60 opacity-65'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold ${
-                        isActive
-                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                          : 'bg-slate-800 text-slate-400 border border-slate-700'
-                      }`}
-                    >
-                      {!isActive && <Lock className="h-3 w-3" />}
-                      {game.badge}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-xs text-slate-400">
-                      <Users className="h-3.5 w-3.5" />
-                      {game.minPlayers}–{game.maxPlayers}
-                    </span>
+              return (
+                <button
+                  key={game.id}
+                  type="button"
+                  disabled={!isActive}
+                  onClick={() => isActive && onSelectGame(game.id)}
+                  className={`group relative flex flex-col justify-between rounded-2xl border p-5 text-left transition ${
+                    isActive
+                      ? isSelected
+                        ? 'border-cyan-400/70 bg-slate-900/90 shadow-xl shadow-cyan-500/10'
+                        : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
+                      : 'cursor-not-allowed border-slate-800/60 bg-slate-950/60 opacity-65'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold ${
+                          isActive
+                            ? 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                            : 'border border-slate-700 bg-slate-800 text-slate-400'
+                        }`}
+                      >
+                        {!isActive && <Lock className="h-3 w-3" />}
+                        {game.badge}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+                        <Users className="h-3.5 w-3.5" />
+                        {game.minPlayers}–{game.maxPlayers}
+                      </span>
+                    </div>
+
+                    <h3 className="mt-4 text-xl font-bold text-white">{game.name}</h3>
+                    <div className="mt-0.5 text-xs font-semibold" style={{ color: game.accentColor }}>
+                      {game.tagline}
+                    </div>
+                    <p className="mt-3 text-xs leading-relaxed text-slate-400">{game.description}</p>
                   </div>
 
-                  <h3 className="mt-4 text-xl font-bold text-white">{game.name}</h3>
-                  <div
-                    className="mt-0.5 text-xs font-semibold"
-                    style={{ color: game.accentColor }}
-                  >
-                    {game.tagline}
-                  </div>
-                  <p className="mt-3 text-xs leading-relaxed text-slate-400">
-                    {game.description}
-                  </p>
-                </div>
-
-                <div className="mt-5 flex flex-wrap gap-1.5 border-t border-slate-800/80 pt-3">
-                  {game.controls.map((ctrl) => (
-                    <span
-                      key={ctrl}
-                      className="rounded-md bg-slate-950/80 px-2 py-1 font-mono text-[10px] text-slate-300"
-                    >
-                      {ctrl}
-                    </span>
-                  ))}
-                </div>
-              </button>
-            );
-          })}
-        </div>
+                  {game.controls.length > 0 && (
+                    <div className="mt-5 flex flex-wrap gap-1.5 border-t border-slate-800/80 pt-3">
+                      {game.controls.map((ctrl) => (
+                        <span
+                          key={ctrl}
+                          className="rounded-md bg-slate-950/80 px-2 py-1 font-mono text-[10px] text-slate-300"
+                        >
+                          {ctrl}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
     </div>
   );

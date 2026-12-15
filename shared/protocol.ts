@@ -1,22 +1,22 @@
 // Shared Binary Protocol using ArrayBuffer + DataView
-// Zero JSON serialization on the real-time game loop.
+// Generic Hub-and-Spoke framing for party, quiz, drawing, and real-time games.
 
 export const enum PacketType {
   // Client -> Server
   C_PING = 0x01,
-  C_INPUT = 0x02,
   C_JOIN_ROOM = 0x03,
   C_CREATE_ROOM = 0x04,
   C_START_MATCH = 0x05,
   C_RETURN_TO_LOBBY = 0x06,
   C_LEAVE_ROOM = 0x07,
+  C_GAME_PAYLOAD = 0x08,
 
   // Server -> Client
   S_PONG = 0x81,
   S_WELCOME = 0x82,
   S_ROOM_PLAYERS = 0x83,
-  S_SNAPSHOT = 0x84,
-  S_GAME_EVENT = 0x85,
+  S_STATE_SYNC = 0x84,
+  S_GAME_PAYLOAD = 0x85,
   S_ERROR = 0x86,
 }
 
@@ -27,36 +27,6 @@ export const enum RoomLifecycleState {
   GAME_OVER = 3,
 }
 
-export const enum GameEventType {
-  TAG_TRANSFER = 1,
-  BUMPER_HIT = 2,
-  ORB_PICKUP = 3,
-  DASH_START = 4,
-}
-
-export const enum InputFlag {
-  UP = 1 << 0,
-  DOWN = 1 << 1,
-  LEFT = 1 << 2,
-  RIGHT = 1 << 3,
-  DASH = 1 << 4,
-}
-
-export const enum PlayerSnapshotFlag {
-  DASHING = 1 << 0,
-  TAG_SHIELD = 1 << 1,
-  ORB_CARRIER = 1 << 2,
-}
-
-export interface InputState {
-  seq: number;
-  up: boolean;
-  down: boolean;
-  left: boolean;
-  right: boolean;
-  dash: boolean;
-}
-
 export interface RoomPlayerInfo {
   id: number;
   name: string;
@@ -64,90 +34,6 @@ export interface RoomPlayerInfo {
   connected: boolean;
   score: number;
   tags: number;
-}
-
-export interface SnapshotPlayer {
-  id: number;
-  lastProcessedInputSeq: number;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  dashCooldown: number;
-  flags: number;
-  score: number;
-}
-
-/**
- * Compact quantized integer tuple:
- * [playerId, qx, qy, qvx, qvy, flags, score, lastProcessedInputSeq, qDashCooldown]
- */
-export type QuantizedPlayerTuple = [
-  id: number,
-  qx: number,
-  qy: number,
-  qvx: number,
-  qvy: number,
-  flags: number,
-  score: number,
-  lastProcessedInputSeq: number,
-  qDashCooldown: number,
-];
-
-export interface GameSnapshot {
-  isKeyframe?: boolean;
-  serverTick: number;
-  serverTimeMs: number;
-  gameState: RoomLifecycleState;
-  stateTimeRemaining: number;
-  orbHolderId: number; // 0 if unheld on arena floor
-  orbX: number;
-  orbY: number;
-  players: SnapshotPlayer[];
-}
-
-function clampInt16(n: number): number {
-  return Math.max(-32768, Math.min(32767, Math.round(n)));
-}
-
-function clampUint16(n: number): number {
-  return Math.max(0, Math.min(65535, Math.round(n)));
-}
-
-export function quantizePlayer(p: SnapshotPlayer): QuantizedPlayerTuple {
-  return [
-    p.id,
-    clampInt16(p.x * 10),
-    clampInt16(p.y * 10),
-    clampInt16(p.vx * 10),
-    clampInt16(p.vy * 10),
-    p.flags & 0xff,
-    clampUint16(p.score),
-    p.lastProcessedInputSeq >>> 0,
-    clampUint16(p.dashCooldown * 100),
-  ];
-}
-
-export function dequantizePlayer(t: QuantizedPlayerTuple): SnapshotPlayer {
-  return {
-    id: t[0],
-    x: t[1] / 10,
-    y: t[2] / 10,
-    vx: t[3] / 10,
-    vy: t[4] / 10,
-    flags: t[5],
-    score: t[6],
-    lastProcessedInputSeq: t[7],
-    dashCooldown: t[8] / 100,
-  };
-}
-
-export interface GameEvent {
-  eventType: GameEventType;
-  actorId: number;
-  targetId: number;
-  x: number;
-  y: number;
 }
 
 export interface WelcomeMessage {
@@ -166,6 +52,20 @@ export interface RoomPlayersMessage {
   players: RoomPlayerInfo[];
 }
 
+export interface StateSyncMessage {
+  serverTick: number;
+  serverTimeMs: number;
+  gameState: RoomLifecycleState;
+  stateTimeRemaining: number;
+  payload: Uint8Array;
+}
+
+export interface GamePayloadMessage {
+  subType: number;
+  actorId: number;
+  payload: Uint8Array;
+}
+
 export interface ErrorMessage {
   code: number;
   message: string;
@@ -174,26 +74,6 @@ export interface ErrorMessage {
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-export function packInputFlags(input: Omit<InputState, 'seq'>): number {
-  let flags = 0;
-  if (input.up) flags |= InputFlag.UP;
-  if (input.down) flags |= InputFlag.DOWN;
-  if (input.left) flags |= InputFlag.LEFT;
-  if (input.right) flags |= InputFlag.RIGHT;
-  if (input.dash) flags |= InputFlag.DASH;
-  return flags;
-}
-
-export function unpackInputFlags(flags: number): Omit<InputState, 'seq'> {
-  return {
-    up: (flags & InputFlag.UP) !== 0,
-    down: (flags & InputFlag.DOWN) !== 0,
-    left: (flags & InputFlag.LEFT) !== 0,
-    right: (flags & InputFlag.RIGHT) !== 0,
-    dash: (flags & InputFlag.DASH) !== 0,
-  };
-}
-
 // --- Client -> Server Encoders ---
 
 export function encodePing(clientTimestamp: number): ArrayBuffer {
@@ -201,15 +81,6 @@ export function encodePing(clientTimestamp: number): ArrayBuffer {
   const view = new DataView(buf);
   view.setUint8(0, PacketType.C_PING);
   view.setFloat64(1, clientTimestamp, true);
-  return buf;
-}
-
-export function encodeInput(input: InputState): ArrayBuffer {
-  const buf = new ArrayBuffer(6);
-  const view = new DataView(buf);
-  view.setUint8(0, PacketType.C_INPUT);
-  view.setUint32(1, input.seq >>> 0, true);
-  view.setUint8(5, packInputFlags(input));
   return buf;
 }
 
@@ -250,6 +121,18 @@ export function encodeSimpleCommand(
   return buf;
 }
 
+export function encodeClientGamePayload(subType: number, payload: Uint8Array): ArrayBuffer {
+  const len = Math.min(65535, payload.byteLength);
+  const buf = new ArrayBuffer(4 + len);
+  const view = new DataView(buf);
+  const bytes = new Uint8Array(buf);
+  view.setUint8(0, PacketType.C_GAME_PAYLOAD);
+  view.setUint8(1, subType & 0xff);
+  view.setUint16(2, len, true);
+  bytes.set(payload.subarray(0, len), 4);
+  return buf;
+}
+
 // --- Server -> Client Encoders ---
 
 export function encodePong(clientTimestamp: number, serverTimestamp: number): ArrayBuffer {
@@ -282,8 +165,6 @@ export function encodeWelcome(msg: WelcomeMessage): ArrayBuffer {
 export function encodeRoomPlayers(msg: RoomPlayersMessage): ArrayBuffer {
   const encodedNames = msg.players.map((p) => textEncoder.encode(p.name.slice(0, 24)));
   const totalNameBytes = encodedNames.reduce((acc, b) => acc + b.length, 0);
-  // Header: 1(type) + 2(hostId) + 1(state) + 4(stateTimer) + 1(count) = 9
-  // Per player: 2(id) + 1(colorIdx) + 1(connected) + 2(score) + 2(tags) + 1(nameLen) + nameBytes
   const buf = new ArrayBuffer(9 + msg.players.length * 9 + totalNameBytes);
   const view = new DataView(buf);
   const bytes = new Uint8Array(buf);
@@ -308,51 +189,32 @@ export function encodeRoomPlayers(msg: RoomPlayersMessage): ArrayBuffer {
   return buf;
 }
 
-const SNAPSHOT_HEADER_BYTES = 26;
-const SNAPSHOT_PLAYER_BYTES = 19;
-
-export function encodeSnapshot(snap: GameSnapshot): ArrayBuffer {
-  const count = Math.min(255, snap.players.length);
-  const buf = new ArrayBuffer(SNAPSHOT_HEADER_BYTES + count * SNAPSHOT_PLAYER_BYTES);
+export function encodeStateSync(msg: StateSyncMessage): ArrayBuffer {
+  const len = Math.min(65535, msg.payload.byteLength);
+  const buf = new ArrayBuffer(20 + len);
   const view = new DataView(buf);
+  const bytes = new Uint8Array(buf);
   let offset = 0;
-
-  view.setUint8(offset, PacketType.S_SNAPSHOT); offset += 1;
-  view.setUint8(offset, snap.isKeyframe === false ? 0 : 1); offset += 1;
-  view.setUint32(offset, snap.serverTick >>> 0, true); offset += 4;
-  view.setFloat64(offset, snap.serverTimeMs, true); offset += 8;
-  view.setUint8(offset, snap.gameState); offset += 1;
-  view.setFloat32(offset, snap.stateTimeRemaining, true); offset += 4;
-  view.setUint16(offset, snap.orbHolderId, true); offset += 2;
-  view.setInt16(offset, clampInt16(snap.orbX * 10), true); offset += 2;
-  view.setInt16(offset, clampInt16(snap.orbY * 10), true); offset += 2;
-  view.setUint8(offset, count); offset += 1;
-
-  for (let i = 0; i < count; i++) {
-    const [id, qx, qy, qvx, qvy, flags, score, seq, qDash] = quantizePlayer(snap.players[i]);
-    view.setUint16(offset, id, true); offset += 2;
-    view.setUint32(offset, seq >>> 0, true); offset += 4;
-    view.setInt16(offset, qx, true); offset += 2;
-    view.setInt16(offset, qy, true); offset += 2;
-    view.setInt16(offset, qvx, true); offset += 2;
-    view.setInt16(offset, qvy, true); offset += 2;
-    view.setUint16(offset, qDash, true); offset += 2;
-    view.setUint8(offset, flags); offset += 1;
-    view.setUint16(offset, score, true); offset += 2;
-  }
-
+  view.setUint8(offset, PacketType.S_STATE_SYNC); offset += 1;
+  view.setUint32(offset, msg.serverTick >>> 0, true); offset += 4;
+  view.setFloat64(offset, msg.serverTimeMs, true); offset += 8;
+  view.setUint8(offset, msg.gameState); offset += 1;
+  view.setFloat32(offset, msg.stateTimeRemaining, true); offset += 4;
+  view.setUint16(offset, len, true); offset += 2;
+  bytes.set(msg.payload.subarray(0, len), offset);
   return buf;
 }
 
-export function encodeGameEvent(ev: GameEvent): ArrayBuffer {
-  const buf = new ArrayBuffer(14);
+export function encodeServerGamePayload(msg: GamePayloadMessage): ArrayBuffer {
+  const len = Math.min(65535, msg.payload.byteLength);
+  const buf = new ArrayBuffer(6 + len);
   const view = new DataView(buf);
-  view.setUint8(0, PacketType.S_GAME_EVENT);
-  view.setUint8(1, ev.eventType);
-  view.setUint16(2, ev.actorId, true);
-  view.setUint16(4, ev.targetId, true);
-  view.setFloat32(6, ev.x, true);
-  view.setFloat32(10, ev.y, true);
+  const bytes = new Uint8Array(buf);
+  view.setUint8(0, PacketType.S_GAME_PAYLOAD);
+  view.setUint8(1, msg.subType & 0xff);
+  view.setUint16(2, msg.actorId, true);
+  view.setUint16(4, len, true);
+  bytes.set(msg.payload.subarray(0, len), 6);
   return buf;
 }
 
@@ -380,13 +242,6 @@ export function decodePing(buf: ArrayBuffer): { clientTimestamp: number } {
   return { clientTimestamp: view.getFloat64(1, true) };
 }
 
-export function decodeInput(buf: ArrayBuffer): InputState {
-  const view = new DataView(buf);
-  const seq = view.getUint32(1, true);
-  const flags = view.getUint8(5);
-  return { seq, ...unpackInputFlags(flags) };
-}
-
 export function decodeCreateRoom(buf: ArrayBuffer): { gameId: string; playerName: string } {
   const view = new DataView(buf);
   const bytes = new Uint8Array(buf);
@@ -405,6 +260,14 @@ export function decodeJoinRoom(buf: ArrayBuffer): { roomCode: string; playerName
   const nameLen = view.getUint8(5);
   const playerName = textDecoder.decode(bytes.subarray(6, 6 + nameLen));
   return { roomCode, playerName };
+}
+
+export function decodeClientGamePayload(buf: ArrayBuffer): { subType: number; payload: Uint8Array } {
+  const view = new DataView(buf);
+  const bytes = new Uint8Array(buf);
+  const subType = view.getUint8(1);
+  const len = view.getUint16(2, true);
+  return { subType, payload: bytes.slice(4, 4 + len) };
 }
 
 export function decodePong(buf: ArrayBuffer): { clientTimestamp: number; serverTimestamp: number } {
@@ -452,82 +315,32 @@ export function decodeRoomPlayers(buf: ArrayBuffer): RoomPlayersMessage {
   return { hostId, state, stateTimer, players };
 }
 
-export function decodeSnapshot(buf: ArrayBuffer): GameSnapshot {
-  if (buf.byteLength < SNAPSHOT_HEADER_BYTES) {
-    return {
-      isKeyframe: false,
-      serverTick: 0,
-      serverTimeMs: 0,
-      gameState: RoomLifecycleState.LOBBY,
-      stateTimeRemaining: 0,
-      orbHolderId: 0,
-      orbX: 0,
-      orbY: 0,
-      players: [],
-    };
-  }
-
+export function decodeStateSync(buf: ArrayBuffer): StateSyncMessage {
   const view = new DataView(buf);
+  const bytes = new Uint8Array(buf);
   let offset = 1;
-  const snapFlags = view.getUint8(offset); offset += 1;
-  const isKeyframe = (snapFlags & 1) !== 0;
   const serverTick = view.getUint32(offset, true); offset += 4;
   const serverTimeMs = view.getFloat64(offset, true); offset += 8;
   const gameState = view.getUint8(offset) as RoomLifecycleState; offset += 1;
   const stateTimeRemaining = view.getFloat32(offset, true); offset += 4;
-  const orbHolderId = view.getUint16(offset, true); offset += 2;
-  const rawOrbX = view.getInt16(offset, true) / 10; offset += 2;
-  const rawOrbY = view.getInt16(offset, true) / 10; offset += 2;
-  const count = view.getUint8(offset); offset += 1;
-
-  const orbX = Number.isFinite(rawOrbX) ? rawOrbX : 0;
-  const orbY = Number.isFinite(rawOrbY) ? rawOrbY : 0;
-
-  const players: SnapshotPlayer[] = [];
-  for (let i = 0; i < count; i++) {
-    if (offset + SNAPSHOT_PLAYER_BYTES > buf.byteLength) break;
-    const id = view.getUint16(offset, true); offset += 2;
-    const lastProcessedInputSeq = view.getUint32(offset, true); offset += 4;
-    const qx = view.getInt16(offset, true); offset += 2;
-    const qy = view.getInt16(offset, true); offset += 2;
-    const qvx = view.getInt16(offset, true); offset += 2;
-    const qvy = view.getInt16(offset, true); offset += 2;
-    const qDash = view.getUint16(offset, true); offset += 2;
-    const flags = view.getUint8(offset); offset += 1;
-    const score = view.getUint16(offset, true); offset += 2;
-    const p = dequantizePlayer([id, qx, qy, qvx, qvy, flags, score, lastProcessedInputSeq, qDash]);
-    if (
-      Number.isFinite(p.x) &&
-      Number.isFinite(p.y) &&
-      Number.isFinite(p.vx) &&
-      Number.isFinite(p.vy)
-    ) {
-      players.push(p);
-    }
-  }
-
+  const len = view.getUint16(offset, true); offset += 2;
+  const payload = bytes.slice(offset, offset + len);
   return {
-    isKeyframe,
     serverTick,
     serverTimeMs,
     gameState,
     stateTimeRemaining: Number.isFinite(stateTimeRemaining) ? stateTimeRemaining : 0,
-    orbHolderId,
-    orbX,
-    orbY,
-    players,
+    payload,
   };
 }
 
-export function decodeGameEvent(buf: ArrayBuffer): GameEvent {
+export function decodeServerGamePayload(buf: ArrayBuffer): GamePayloadMessage {
   const view = new DataView(buf);
-  return {
-    eventType: view.getUint8(1) as GameEventType,
-    actorId: view.getUint16(2, true),
-    targetId: view.getUint16(4, true),
-    x: view.getFloat32(6, true),
-    y: view.getFloat32(10, true),
-  };
+  const bytes = new Uint8Array(buf);
+  const subType = view.getUint8(1);
+  const actorId = view.getUint16(2, true);
+  const len = view.getUint16(4, true);
+  return { subType, actorId, payload: bytes.slice(6, 6 + len) };
 }
 
 export function decodeError(buf: ArrayBuffer): ErrorMessage {

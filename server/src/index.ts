@@ -2,20 +2,16 @@ import http from 'node:http';
 import cors from 'cors';
 import express from 'express';
 import { WebSocketServer } from 'ws';
-import { getGameById, GAME_CATALOG } from '../../shared/games.js';
 import { GameRegistry } from './core/GameRegistry.js';
 import { RoomManager } from './core/RoomManager.js';
-import { ArenaDashRoom } from './games/ArenaDashRoom.js';
 
 const PORT = Number(process.env.PORT) || 3001;
 const HOST = '0.0.0.0';
 const CLIENT_URL = process.env.CLIENT_URL?.trim();
 
 const registry = new GameRegistry();
-const arenaDashMeta = getGameById('arena-dash');
-if (arenaDashMeta) {
-  registry.register(arenaDashMeta, (roomCode, onEmpty) => new ArenaDashRoom(roomCode, onEmpty));
-}
+// Register upcoming game plug-ins here:
+// registry.register(gameMetadata, (roomCode, onEmpty) => new MyGameRoom(roomCode, onEmpty));
 
 const roomManager = new RoomManager(registry);
 
@@ -45,7 +41,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/games', (_req, res) => {
-  res.json({ games: GAME_CATALOG });
+  res.json({ games: registry.list() });
 });
 
 app.get('/api/rooms', (_req, res) => {
