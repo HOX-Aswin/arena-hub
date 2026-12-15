@@ -1,6 +1,7 @@
 import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
+  depenetrateSpawns,
   ORB_RADIUS,
   PLAYER_RADIUS,
   SPAWN_POINTS,
@@ -91,10 +92,11 @@ export class ArenaDashRoom extends BaseGameRoom {
     this.pairBounceCooldown.clear();
 
     let idx = 0;
+    const spawnedBodies: ArenaPlayerState[] = [];
     for (const player of this.players.values()) {
       const spawn = SPAWN_POINTS[idx % SPAWN_POINTS.length];
       idx++;
-      this.entities.set(player.id, {
+      const body: ArenaPlayerState = {
         x: spawn.x,
         y: spawn.y,
         vx: 0,
@@ -105,8 +107,12 @@ export class ArenaDashRoom extends BaseGameRoom {
         lastMoveY: 0,
         tagShieldTimer: 0,
         scoreAccumulator: 0,
-      });
+      };
+      this.entities.set(player.id, body);
+      spawnedBodies.push(body);
     }
+
+    depenetrateSpawns(spawnedBodies);
   }
 
   protected onTick(dt: number): void {

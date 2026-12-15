@@ -182,6 +182,16 @@ export function ArenaDashCanvas({
     pendingInputs: 0,
   });
 
+  // Release focus from any lobby/HUD button whenever active match phases start
+  useEffect(() => {
+    if (
+      (gameState === RoomLifecycleState.COUNTDOWN || gameState === RoomLifecycleState.PLAYING) &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      document.activeElement.blur();
+    }
+  }, [gameState]);
+
   // Subscribe to snapshots & events directly for minimal React overhead
   useEffect(() => {
     const netcode = netcodeRef.current;
@@ -254,6 +264,11 @@ export function ArenaDashCanvas({
       },
     });
 
+    // Ensure no unmounted lobby/waiting-room button keeps focus and swallows WASD/Space
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+
     const inputManager = inputManagerRef.current;
     inputManager.reset();
 
@@ -287,15 +302,20 @@ export function ArenaDashCanvas({
       lastTime = now;
 
       const world = netcode.getWorldState(playerId, now);
-      const isPlaying = world?.gameState === RoomLifecycleState.PLAYING;
+      const phase = world?.gameState;
 
       // Fixed-timestep 30Hz input + client-side prediction loop
+      // Keeps sending C_INPUT during COUNTDOWN (dash gated) so held keys apply on tick 0 of PLAYING.
       physicsAccum += frameDt;
       while (physicsAccum >= FIXED_DT) {
         physicsAccum -= FIXED_DT;
-        if (isPlaying) {
+        if (phase === RoomLifecycleState.PLAYING) {
           const tickInput = inputManager.consumeTickInput();
           const input = netcode.applyLocalInput(tickInput, true);
+          wsClient.sendInput(input);
+        } else if (phase === RoomLifecycleState.COUNTDOWN) {
+          const tickInput = inputManager.consumeTickInput();
+          const input = netcode.applyLocalInput({ ...tickInput, dash: false }, false);
           wsClient.sendInput(input);
         } else {
           inputManager.clearQueuedDash();
@@ -487,7 +507,7 @@ export function ArenaDashCanvas({
         <button
           type="button"
           data-testid="touch-controls-toggle"
-          onClick={() => setTouchEnabled((prev) => !prev)}
+          onClick={(e) => { e.currentTarget.blur(); setTouchEnabled((prev) => !prev); }}
           aria-pressed={touchEnabled}
           aria-label="Toggle Touch Controls"
           title={touchEnabled ? 'Hide Touch Controls' : 'Show Touch Controls'}
@@ -505,7 +525,7 @@ export function ArenaDashCanvas({
           <button
             type="button"
             data-testid="fullscreen-toggle"
-            onClick={() => fullscreen.toggleFullscreen(true)}
+            onClick={(e) => { e.currentTarget.blur(); fullscreen.toggleFullscreen(true); }}
             aria-pressed={fullscreen.isFullscreen}
             aria-label={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
             title={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
@@ -731,7 +751,7 @@ export function ArenaDashCanvas({
             <button
               type="button"
               data-testid="touch-controls-toggle"
-              onClick={() => setTouchEnabled((prev) => !prev)}
+              onClick={(e) => { e.currentTarget.blur(); setTouchEnabled((prev) => !prev); }}
               aria-pressed={touchEnabled}
               aria-label="Toggle Touch Controls"
               title={touchEnabled ? 'Hide Touch Controls' : 'Show Touch Controls'}
@@ -748,7 +768,7 @@ export function ArenaDashCanvas({
               <button
                 type="button"
                 data-testid="fullscreen-toggle"
-                onClick={() => fullscreen.toggleFullscreen(true)}
+                onClick={(e) => { e.currentTarget.blur(); fullscreen.toggleFullscreen(true); }}
                 aria-pressed={fullscreen.isFullscreen}
                 aria-label={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
                 title={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}

@@ -203,6 +203,17 @@ export abstract class BaseGameRoom {
 
     // Drop duplicate or out-of-order stale sequence numbers
     if (input.seq <= player.lastProcessedInputSeq) return;
+
+    // During COUNTDOWN, track live held directional state & ack sequence directly
+    // while gating movement/dash until PLAYING begins.
+    if (this.state === RoomLifecycleState.COUNTDOWN) {
+      player.lastProcessedInputSeq = input.seq;
+      player.latestInput = { ...input, dash: false };
+      return;
+    }
+
+    if (this.state !== RoomLifecycleState.PLAYING) return;
+
     const lastQueued = player.inputQueue[player.inputQueue.length - 1];
     if (lastQueued && input.seq <= lastQueued.seq) return;
 
@@ -234,9 +245,10 @@ export abstract class BaseGameRoom {
     for (const player of this.players.values()) {
       player.score = 0;
       player.tags = 0;
+      player.lastProcessedInputSeq = 0;
       player.inputQueue.length = 0;
       player.latestInput = {
-        seq: player.lastProcessedInputSeq,
+        seq: 0,
         up: false,
         down: false,
         left: false,
@@ -265,7 +277,16 @@ export abstract class BaseGameRoom {
     for (const player of this.players.values()) {
       player.score = 0;
       player.tags = 0;
+      player.lastProcessedInputSeq = 0;
       player.inputQueue.length = 0;
+      player.latestInput = {
+        seq: 0,
+        up: false,
+        down: false,
+        left: false,
+        right: false,
+        dash: false,
+      };
     }
     this.onReturnToLobby();
     this.broadcastRoomPlayers();
@@ -348,6 +369,7 @@ export abstract class BaseGameRoom {
         this.stateTimer = this.matchDuration;
         this.onMatchStart();
         this.broadcastRoomPlayers();
+        this.broadcastSnapshot();
       }
       return;
     }

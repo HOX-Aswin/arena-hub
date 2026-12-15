@@ -232,3 +232,80 @@ export function stepPlayerPhysics(
 
   return { dashed, bumperHit };
 }
+
+/**
+ * Ensures all spawn bodies have at least PLAYER_RADIUS * 2 clearance from arena walls,
+ * obstacles, and other players so no player is pinned at spawn on tick 0.
+ */
+export function depenetrateSpawns(bodies: Array<Pick<PhysicsBody, 'x' | 'y'>>): void {
+  const minClearance = PLAYER_RADIUS * 2;
+  const minPairDist = PLAYER_RADIUS * 2 + 8;
+
+  for (let pass = 0; pass < 4; pass++) {
+    for (const b of bodies) {
+      b.x = Math.max(minClearance, Math.min(ARENA_WIDTH - minClearance, b.x));
+      b.y = Math.max(minClearance, Math.min(ARENA_HEIGHT - minClearance, b.y));
+
+      for (const obs of ARENA_OBSTACLES) {
+        if (obs.shape === 'circle' && obs.r !== undefined) {
+          const dx = b.x - obs.x;
+          const dy = b.y - obs.y;
+          const dist = Math.hypot(dx, dy);
+          const requiredDist = obs.r + minClearance;
+          if (dist < requiredDist) {
+            const nx = dist > 0.0001 ? dx / dist : 1;
+            const ny = dist > 0.0001 ? dy / dist : 0;
+            b.x = obs.x + nx * requiredDist;
+            b.y = obs.y + ny * requiredDist;
+          }
+        } else if (obs.shape === 'rect' && obs.w !== undefined && obs.h !== undefined) {
+          const closestX = Math.max(obs.x, Math.min(b.x, obs.x + obs.w));
+          const closestY = Math.max(obs.y, Math.min(b.y, obs.y + obs.h));
+          const dx = b.x - closestX;
+          const dy = b.y - closestY;
+          const dist = Math.hypot(dx, dy);
+          if (dist < minClearance) {
+            let nx = 0;
+            let ny = 0;
+            if (dist > 0.0001) {
+              nx = dx / dist;
+              ny = dy / dist;
+            } else {
+              const leftPen = b.x - obs.x;
+              const rightPen = obs.x + obs.w - b.x;
+              const topPen = b.y - obs.y;
+              const botPen = obs.y + obs.h - b.y;
+              const minPen = Math.min(leftPen, rightPen, topPen, botPen);
+              if (minPen === leftPen) nx = -1;
+              else if (minPen === rightPen) nx = 1;
+              else if (minPen === topPen) ny = -1;
+              else ny = 1;
+            }
+            const push = minClearance - dist;
+            b.x += nx * push;
+            b.y += ny * push;
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < bodies.length; i++) {
+      for (let j = i + 1; j < bodies.length; j++) {
+        const a = bodies[i];
+        const b = bodies[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < minPairDist) {
+          const nx = dist > 0.0001 ? dx / dist : 1;
+          const ny = dist > 0.0001 ? dy / dist : 0;
+          const push = (minPairDist - dist) * 0.5;
+          a.x -= nx * push;
+          a.y -= ny * push;
+          b.x += nx * push;
+          b.y += ny * push;
+        }
+      }
+    }
+  }
+}

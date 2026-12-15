@@ -49,6 +49,7 @@ const MAX_SNAPSHOT_BUFFER = 40;
 
 export class NetcodeEngine {
   private nextSeq = 1;
+  private lastProcessedSeq = 0;
   private pendingInputs: InputState[] = [];
   private snapshotBuffer: TimedSnapshot[] = [];
 
@@ -71,6 +72,7 @@ export class NetcodeEngine {
 
   public reset(): void {
     this.nextSeq = 1;
+    this.lastProcessedSeq = 0;
     this.pendingInputs = [];
     this.snapshotBuffer = [];
     this.initializedLocal = false;
@@ -116,14 +118,32 @@ export class NetcodeEngine {
     this.localFlags = serverLocal.flags;
     this.localScore = serverLocal.score;
 
-    // Reset local prediction cleanly on match prepare / countdown / game over
-    if (
+    const isFreshMatchStart =
       !this.initializedLocal ||
-      snapshot.gameState === RoomLifecycleState.COUNTDOWN ||
-      (this.lastGameState !== RoomLifecycleState.PLAYING &&
-        snapshot.gameState === RoomLifecycleState.PLAYING)
-    ) {
+      (this.lastGameState !== RoomLifecycleState.COUNTDOWN &&
+        snapshot.gameState === RoomLifecycleState.COUNTDOWN) ||
+      (this.lastGameState === RoomLifecycleState.GAME_OVER &&
+        snapshot.gameState === RoomLifecycleState.PLAYING);
+
+    // Reset local prediction & sequence counters cleanly when a new match begins
+    if (isFreshMatchStart) {
       this.initializedLocal = true;
+      this.nextSeq = 1;
+      this.lastProcessedSeq = 0;
+      this.pendingInputs = [];
+      this.predictedBody = this.bodyFromSnapshot(serverLocal);
+      this.lastGameState = snapshot.gameState;
+      this.lastCorrectionPx = 0;
+      return;
+    }
+
+    // When transitioning COUNTDOWN -> PLAYING, keep nextSeq aligned with countdown acks
+    // and initialize predicted body from the server's tick-0 spawn snapshot.
+    if (
+      this.lastGameState !== RoomLifecycleState.PLAYING &&
+      snapshot.gameState === RoomLifecycleState.PLAYING
+    ) {
+      this.lastProcessedSeq = serverLocal.lastProcessedInputSeq;
       this.pendingInputs = [];
       this.predictedBody = this.bodyFromSnapshot(serverLocal);
       this.lastGameState = snapshot.gameState;
@@ -132,10 +152,11 @@ export class NetcodeEngine {
     }
 
     this.lastGameState = snapshot.gameState;
+    this.lastProcessedSeq = Math.max(this.lastProcessedSeq, serverLocal.lastProcessedInputSeq);
 
     // 1. Discard inputs already processed by the authoritative server
     this.pendingInputs = this.pendingInputs.filter(
-      (inp) => inp.seq > serverLocal.lastProcessedInputSeq
+      (inp) => inp.seq > this.lastProcessedSeq
     );
 
     if (snapshot.gameState !== RoomLifecycleState.PLAYING) {
