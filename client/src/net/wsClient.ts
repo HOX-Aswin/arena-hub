@@ -17,6 +17,7 @@ import {
   type GameSnapshot,
   type InputState,
   type RoomPlayersMessage,
+  type SnapshotPlayer,
   type WelcomeMessage,
 } from '@shared/protocol';
 import { getWsUrl } from '../config/env';
@@ -43,6 +44,7 @@ class WsClient {
   private connectionState: ConnectionState = 'disconnected';
   private pingSamples: number[] = [];
   private smoothedPingMs: number | null = null;
+  private lastSnapshotPlayers = new Map<number, SnapshotPlayer>();
   private listeners = new Set<WsClientListeners>();
   private intentionallyClosed = false;
 
@@ -63,6 +65,7 @@ class WsClient {
     ws.onopen = () => {
       this.pingSamples = [];
       this.smoothedPingMs = null;
+      this.lastSnapshotPlayers.clear();
       this.setConnectionState('connected');
       this.sendPing();
       this.startPingLoop();
@@ -158,6 +161,7 @@ class WsClient {
   }
 
   public leaveRoom(): void {
+    this.lastSnapshotPlayers.clear();
     this.sendBinary(encodeSimpleCommand(PacketType.C_LEAVE_ROOM));
   }
 
@@ -175,6 +179,7 @@ class WsClient {
     const type = getPacketType(buf);
     switch (type) {
       case PacketType.S_WELCOME: {
+        this.lastSnapshotPlayers.clear();
         const msg = decodeWelcome(buf);
         for (const l of this.listeners) l.onWelcome?.(msg);
         break;
@@ -185,8 +190,18 @@ class WsClient {
         break;
       }
       case PacketType.S_SNAPSHOT: {
-        const snap = decodeSnapshot(buf);
-        for (const l of this.listeners) l.onSnapshot?.(snap);
+        const deltaSnap = decodeSnapshot(buf);
+        if (deltaSnap.isKeyframe) {
+          this.lastSnapshotPlayers.clear();
+        }
+        for (const p of deltaSnap.players) {
+          this.lastSnapshotPlayers.set(p.id, p);
+        }
+        const fullSnap: GameSnapshot = {
+          ...deltaSnap,
+          players: Array.from(this.lastSnapshotPlayers.values()),
+        };
+        for (const l of this.listeners) l.onSnapshot?.(fullSnap);
         break;
       }
       case PacketType.S_GAME_EVENT: {

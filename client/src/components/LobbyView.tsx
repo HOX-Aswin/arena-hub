@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Gamepad2, Lock, Plus, ArrowRight, Sparkles, Users } from 'lucide-react';
+import { Gamepad2, Loader2, Lock, Plus, ArrowRight, Sparkles, Users } from 'lucide-react';
 import { GAME_CATALOG, type GameMetadata } from '@shared/games';
 import { fetchGamesCatalog, fetchServerHealth } from '../net/apiClient';
 import type { ConnectionState } from '../net/wsClient';
@@ -34,18 +34,57 @@ export function LobbyView({
 }: LobbyViewProps) {
   const [games, setGames] = useState<GameMetadata[]>(GAME_CATALOG);
   const [activeRooms, setActiveRooms] = useState<number | null>(null);
+  const [isWakingServer, setIsWakingServer] = useState<boolean>(false);
 
   useEffect(() => {
+    let cancelled = false;
     const controller = new AbortController();
-    fetchServerHealth(controller.signal)
-      .then((health) => setActiveRooms(health.activeRooms))
-      .catch(() => {});
+    let retryTimer: number | null = null;
+
+    const slowTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setIsWakingServer(true);
+      }
+    }, 500);
+
+    const pingHealth = () => {
+      const startedAt = performance.now();
+      fetchServerHealth(controller.signal)
+        .then((health) => {
+          if (cancelled) return;
+          window.clearTimeout(slowTimer);
+          const elapsed = performance.now() - startedAt;
+          setActiveRooms(health.activeRooms);
+          // Clear waking badge once health resolves (briefly settle if cold start just completed)
+          if (elapsed > 500) {
+            window.setTimeout(() => {
+              if (!cancelled) setIsWakingServer(false);
+            }, 600);
+          } else {
+            setIsWakingServer(false);
+          }
+        })
+        .catch(() => {
+          if (cancelled || controller.signal.aborted) return;
+          setIsWakingServer(true);
+          retryTimer = window.setTimeout(pingHealth, 2500);
+        });
+    };
+
+    pingHealth();
+
     fetchGamesCatalog(controller.signal)
       .then((list) => {
-        if (list.length > 0) setGames(list);
+        if (!cancelled && list.length > 0) setGames(list);
       })
       .catch(() => {});
-    return () => controller.abort();
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(slowTimer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      controller.abort();
+    };
   }, []);
 
   const isConnected = connectionState === 'connected';
@@ -67,7 +106,18 @@ export function LobbyView({
             </p>
           </div>
         </div>
-        <PingBadge connectionState={connectionState} pingMs={pingMs} />
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isWakingServer && (
+            <div
+              data-testid="waking-server-badge"
+              className="inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1 text-xs font-semibold text-amber-200"
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+              <span>Waking Singapore server...</span>
+            </div>
+          )}
+          <PingBadge connectionState={connectionState} pingMs={pingMs} />
+        </div>
       </header>
 
       {errorMsg && (

@@ -78,7 +78,24 @@ export interface SnapshotPlayer {
   score: number;
 }
 
+/**
+ * Compact quantized integer tuple:
+ * [playerId, qx, qy, qvx, qvy, flags, score, lastProcessedInputSeq, qDashCooldown]
+ */
+export type QuantizedPlayerTuple = [
+  id: number,
+  qx: number,
+  qy: number,
+  qvx: number,
+  qvy: number,
+  flags: number,
+  score: number,
+  lastProcessedInputSeq: number,
+  qDashCooldown: number,
+];
+
 export interface GameSnapshot {
+  isKeyframe?: boolean;
   serverTick: number;
   serverTimeMs: number;
   gameState: RoomLifecycleState;
@@ -87,6 +104,42 @@ export interface GameSnapshot {
   orbX: number;
   orbY: number;
   players: SnapshotPlayer[];
+}
+
+function clampInt16(n: number): number {
+  return Math.max(-32768, Math.min(32767, Math.round(n)));
+}
+
+function clampUint16(n: number): number {
+  return Math.max(0, Math.min(65535, Math.round(n)));
+}
+
+export function quantizePlayer(p: SnapshotPlayer): QuantizedPlayerTuple {
+  return [
+    p.id,
+    clampInt16(p.x * 10),
+    clampInt16(p.y * 10),
+    clampInt16(p.vx * 10),
+    clampInt16(p.vy * 10),
+    p.flags & 0xff,
+    clampUint16(p.score),
+    p.lastProcessedInputSeq >>> 0,
+    clampUint16(p.dashCooldown * 100),
+  ];
+}
+
+export function dequantizePlayer(t: QuantizedPlayerTuple): SnapshotPlayer {
+  return {
+    id: t[0],
+    x: t[1] / 10,
+    y: t[2] / 10,
+    vx: t[3] / 10,
+    vy: t[4] / 10,
+    flags: t[5],
+    score: t[6],
+    lastProcessedInputSeq: t[7],
+    dashCooldown: t[8] / 100,
+  };
 }
 
 export interface GameEvent {
@@ -255,8 +308,8 @@ export function encodeRoomPlayers(msg: RoomPlayersMessage): ArrayBuffer {
   return buf;
 }
 
-const SNAPSHOT_HEADER_BYTES = 29;
-const SNAPSHOT_PLAYER_BYTES = 29;
+const SNAPSHOT_HEADER_BYTES = 26;
+const SNAPSHOT_PLAYER_BYTES = 19;
 
 export function encodeSnapshot(snap: GameSnapshot): ArrayBuffer {
   const count = Math.min(255, snap.players.length);
@@ -265,26 +318,27 @@ export function encodeSnapshot(snap: GameSnapshot): ArrayBuffer {
   let offset = 0;
 
   view.setUint8(offset, PacketType.S_SNAPSHOT); offset += 1;
+  view.setUint8(offset, snap.isKeyframe === false ? 0 : 1); offset += 1;
   view.setUint32(offset, snap.serverTick >>> 0, true); offset += 4;
   view.setFloat64(offset, snap.serverTimeMs, true); offset += 8;
   view.setUint8(offset, snap.gameState); offset += 1;
   view.setFloat32(offset, snap.stateTimeRemaining, true); offset += 4;
   view.setUint16(offset, snap.orbHolderId, true); offset += 2;
-  view.setFloat32(offset, snap.orbX, true); offset += 4;
-  view.setFloat32(offset, snap.orbY, true); offset += 4;
+  view.setInt16(offset, clampInt16(snap.orbX * 10), true); offset += 2;
+  view.setInt16(offset, clampInt16(snap.orbY * 10), true); offset += 2;
   view.setUint8(offset, count); offset += 1;
 
   for (let i = 0; i < count; i++) {
-    const p = snap.players[i];
-    view.setUint16(offset, p.id, true); offset += 2;
-    view.setUint32(offset, p.lastProcessedInputSeq >>> 0, true); offset += 4;
-    view.setFloat32(offset, p.x, true); offset += 4;
-    view.setFloat32(offset, p.y, true); offset += 4;
-    view.setFloat32(offset, p.vx, true); offset += 4;
-    view.setFloat32(offset, p.vy, true); offset += 4;
-    view.setFloat32(offset, p.dashCooldown, true); offset += 4;
-    view.setUint8(offset, p.flags); offset += 1;
-    view.setUint16(offset, Math.min(65535, Math.max(0, p.score)), true); offset += 2;
+    const [id, qx, qy, qvx, qvy, flags, score, seq, qDash] = quantizePlayer(snap.players[i]);
+    view.setUint16(offset, id, true); offset += 2;
+    view.setUint32(offset, seq >>> 0, true); offset += 4;
+    view.setInt16(offset, qx, true); offset += 2;
+    view.setInt16(offset, qy, true); offset += 2;
+    view.setInt16(offset, qvx, true); offset += 2;
+    view.setInt16(offset, qvy, true); offset += 2;
+    view.setUint16(offset, qDash, true); offset += 2;
+    view.setUint8(offset, flags); offset += 1;
+    view.setUint16(offset, score, true); offset += 2;
   }
 
   return buf;
@@ -401,30 +455,33 @@ export function decodeRoomPlayers(buf: ArrayBuffer): RoomPlayersMessage {
 export function decodeSnapshot(buf: ArrayBuffer): GameSnapshot {
   const view = new DataView(buf);
   let offset = 1;
+  const snapFlags = view.getUint8(offset); offset += 1;
+  const isKeyframe = (snapFlags & 1) !== 0;
   const serverTick = view.getUint32(offset, true); offset += 4;
   const serverTimeMs = view.getFloat64(offset, true); offset += 8;
   const gameState = view.getUint8(offset) as RoomLifecycleState; offset += 1;
   const stateTimeRemaining = view.getFloat32(offset, true); offset += 4;
   const orbHolderId = view.getUint16(offset, true); offset += 2;
-  const orbX = view.getFloat32(offset, true); offset += 4;
-  const orbY = view.getFloat32(offset, true); offset += 4;
+  const orbX = view.getInt16(offset, true) / 10; offset += 2;
+  const orbY = view.getInt16(offset, true) / 10; offset += 2;
   const count = view.getUint8(offset); offset += 1;
 
   const players: SnapshotPlayer[] = [];
   for (let i = 0; i < count; i++) {
     const id = view.getUint16(offset, true); offset += 2;
     const lastProcessedInputSeq = view.getUint32(offset, true); offset += 4;
-    const x = view.getFloat32(offset, true); offset += 4;
-    const y = view.getFloat32(offset, true); offset += 4;
-    const vx = view.getFloat32(offset, true); offset += 4;
-    const vy = view.getFloat32(offset, true); offset += 4;
-    const dashCooldown = view.getFloat32(offset, true); offset += 4;
+    const qx = view.getInt16(offset, true); offset += 2;
+    const qy = view.getInt16(offset, true); offset += 2;
+    const qvx = view.getInt16(offset, true); offset += 2;
+    const qvy = view.getInt16(offset, true); offset += 2;
+    const qDash = view.getUint16(offset, true); offset += 2;
     const flags = view.getUint8(offset); offset += 1;
     const score = view.getUint16(offset, true); offset += 2;
-    players.push({ id, lastProcessedInputSeq, x, y, vx, vy, dashCooldown, flags, score });
+    players.push(dequantizePlayer([id, qx, qy, qvx, qvy, flags, score, lastProcessedInputSeq, qDash]));
   }
 
   return {
+    isKeyframe,
     serverTick,
     serverTimeMs,
     gameState,

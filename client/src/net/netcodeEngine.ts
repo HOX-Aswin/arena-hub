@@ -90,11 +90,20 @@ export class NetcodeEngine {
     const input: InputState = { seq, ...rawInput };
 
     if (canMove && this.initializedLocal) {
-      this.pendingInputs.push(input);
-      if (this.pendingInputs.length > 90) {
-        this.pendingInputs.shift();
+      const hasDirectionOrDash =
+        input.up || input.down || input.left || input.right || input.dash;
+      const isMovingOrCooling =
+        Math.hypot(this.predictedBody.vx, this.predictedBody.vy) > 0.05 ||
+        this.predictedBody.dashTimer > 0 ||
+        this.predictedBody.dashCooldown > 0;
+
+      if (hasDirectionOrDash || isMovingOrCooling) {
+        this.pendingInputs.push(input);
+        if (this.pendingInputs.length > 90) {
+          this.pendingInputs.shift();
+        }
+        stepPlayerPhysics(this.predictedBody, input, FIXED_DT);
       }
-      stepPlayerPhysics(this.predictedBody, input, FIXED_DT);
     }
 
     return input;
