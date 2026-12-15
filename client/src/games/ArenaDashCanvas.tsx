@@ -90,6 +90,10 @@ export function ArenaDashCanvas({
   const inputManagerRef = useRef<UnifiedInputManager>(new UnifiedInputManager());
   const playersRef = useRef<RoomPlayerInfo[]>(players);
   playersRef.current = players;
+  const latestWorldRef = useRef<InterpolatedWorldState | null>(null);
+  const particlesRef = useRef<Particle[]>([]);
+  const ringsRef = useRef<ShockRing[]>([]);
+  const shakePowerRef = useRef<number>(0);
 
   const [isTouchDevice] = useState<boolean>(() => detectTouchDevice());
   const [touchEnabled, setTouchEnabled] = useState<boolean>(() => detectTouchDevice());
@@ -136,7 +140,7 @@ export function ArenaDashCanvas({
     };
   }, []);
 
-  // Resize canvas smoothly whenever fullscreen or device orientation changes
+  // Resize canvas backing buffer ONLY inside ResizeObserver when integer pixel dimensions change
   useEffect(() => {
     const stage = arenaStageRef.current;
     const canvas = canvasRef.current;
@@ -151,8 +155,39 @@ export function ArenaDashCanvas({
         displayH = availH;
         displayW = availH * aspect;
       }
-      canvas.style.width = `${Math.floor(displayW)}px`;
-      canvas.style.height = `${Math.floor(displayH)}px`;
+
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cssW = Math.max(1, Math.floor(displayW));
+      const cssH = Math.max(1, Math.floor(displayH));
+      const pixelW = Math.max(1, Math.floor(cssW * dpr));
+      const pixelH = Math.max(1, Math.floor(cssH * dpr));
+
+      const cssWStr = `${cssW}px`;
+      const cssHStr = `${cssH}px`;
+      if (canvas.style.width !== cssWStr) {
+        canvas.style.width = cssWStr;
+      }
+      if (canvas.style.height !== cssHStr) {
+        canvas.style.height = cssHStr;
+      }
+
+      if (canvas.width !== pixelW || canvas.height !== pixelH) {
+        canvas.width = pixelW;
+        canvas.height = pixelH;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          drawArena(
+            ctx,
+            canvas,
+            latestWorldRef.current,
+            playersRef.current,
+            particlesRef.current,
+            ringsRef.current,
+            shakePowerRef.current,
+            performance.now()
+          );
+        }
+      }
     };
 
     const rect = stage.getBoundingClientRect();
@@ -197,9 +232,11 @@ export function ArenaDashCanvas({
     const netcode = netcodeRef.current;
     netcode.reset();
 
-    const particles: Particle[] = [];
-    const rings: ShockRing[] = [];
-    let shakePower = 0;
+    const particles = particlesRef.current;
+    const rings = ringsRef.current;
+    particles.length = 0;
+    rings.length = 0;
+    shakePowerRef.current = 0;
 
     const spawnParticles = (x: number, y: number, color: string, count: number, speed: number) => {
       for (let i = 0; i < count; i++) {
@@ -243,17 +280,17 @@ export function ArenaDashCanvas({
 
         switch (ev.eventType) {
           case GameEventType.TAG_TRANSFER:
-            shakePower = Math.max(shakePower, 13);
+            shakePowerRef.current = Math.max(shakePowerRef.current, 13);
             spawnParticles(ev.x, ev.y, '#ff3b5c', 24, 340);
             spawnRing(ev.x, ev.y, '#ff3b5c', 120);
             break;
           case GameEventType.BUMPER_HIT:
-            shakePower = Math.max(shakePower, 6);
+            shakePowerRef.current = Math.max(shakePowerRef.current, 6);
             spawnParticles(ev.x, ev.y, '#ffd166', 12, 240);
             spawnRing(ev.x, ev.y, '#ffd166', 70);
             break;
           case GameEventType.ORB_PICKUP:
-            shakePower = Math.max(shakePower, 8);
+            shakePowerRef.current = Math.max(shakePowerRef.current, 8);
             spawnParticles(ev.x, ev.y, '#ffd166', 18, 280);
             spawnRing(ev.x, ev.y, color, 95);
             break;
@@ -302,6 +339,7 @@ export function ArenaDashCanvas({
       lastTime = now;
 
       const world = netcode.getWorldState(playerId, now);
+      latestWorldRef.current = world;
       const phase = world?.gameState;
 
       // Fixed-timestep 30Hz input + client-side prediction loop
@@ -339,14 +377,23 @@ export function ArenaDashCanvas({
         if (r.life <= 0) rings.splice(i, 1);
       }
 
-      shakePower = Math.max(0, shakePower - 36 * frameDt);
+      shakePowerRef.current = Math.max(0, shakePowerRef.current - 36 * frameDt);
 
-      // Draw Canvas
+      // Draw Canvas (never resizes canvas buffer inside rAF)
       const canvas = canvasRef.current;
       if (canvas) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          drawArena(ctx, canvas, world, playersRef.current, particles, rings, shakePower, now);
+          drawArena(
+            ctx,
+            canvas,
+            world,
+            playersRef.current,
+            particles,
+            rings,
+            shakePowerRef.current,
+            now
+          );
         }
       }
 
@@ -891,16 +938,10 @@ function drawArena(
   shakePower: number,
   now: number
 ): void {
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const targetW = Math.round(ARENA_WIDTH * dpr);
-  const targetH = Math.round(ARENA_HEIGHT * dpr);
-  if (canvas.width !== targetW || canvas.height !== targetH) {
-    canvas.width = targetW;
-    canvas.height = targetH;
-  }
+  if (canvas.width <= 0 || canvas.height <= 0) return;
 
   ctx.save();
-  ctx.scale(dpr, dpr);
+  ctx.scale(canvas.width / ARENA_WIDTH, canvas.height / ARENA_HEIGHT);
 
   // Apply decaying screen shake
   if (shakePower > 0.2) {
@@ -995,7 +1036,12 @@ function drawArena(
   }
 
   // Unheld Energy Orb on floor
-  if (world && world.orbHolderId === 0) {
+  if (
+    world &&
+    world.orbHolderId === 0 &&
+    Number.isFinite(world.orbX) &&
+    Number.isFinite(world.orbY)
+  ) {
     const pulse = 1 + Math.sin(now * 0.008) * 0.14;
     ctx.save();
     ctx.shadowColor = '#ffd166';
@@ -1015,6 +1061,7 @@ function drawArena(
   // Players
   if (world) {
     for (const p of world.players) {
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
       const meta = playerMeta.find((m) => m.id === p.id);
       const palette = PLAYER_PALETTE[(meta?.colorIndex ?? 0) % PLAYER_PALETTE.length];
       const isCarrier = (p.flags & PlayerSnapshotFlag.ORB_CARRIER) !== 0;

@@ -45,6 +45,7 @@ class WsClient {
   private pingSamples: number[] = [];
   private smoothedPingMs: number | null = null;
   private lastSnapshotPlayers = new Map<number, SnapshotPlayer>();
+  private lastFullSnapshot: GameSnapshot | null = null;
   private listeners = new Set<WsClientListeners>();
   private intentionallyClosed = false;
 
@@ -66,6 +67,7 @@ class WsClient {
       this.pingSamples = [];
       this.smoothedPingMs = null;
       this.lastSnapshotPlayers.clear();
+      this.lastFullSnapshot = null;
       this.setConnectionState('connected');
       this.sendPing();
       this.startPingLoop();
@@ -127,6 +129,9 @@ class WsClient {
     if (this.smoothedPingMs !== null) {
       listener.onPingUpdate?.(Math.round(this.smoothedPingMs));
     }
+    if (this.lastFullSnapshot) {
+      listener.onSnapshot?.(this.lastFullSnapshot);
+    }
     return () => {
       this.listeners.delete(listener);
     };
@@ -162,6 +167,7 @@ class WsClient {
 
   public leaveRoom(): void {
     this.lastSnapshotPlayers.clear();
+    this.lastFullSnapshot = null;
     this.sendBinary(encodeSimpleCommand(PacketType.C_LEAVE_ROOM));
   }
 
@@ -180,27 +186,50 @@ class WsClient {
     switch (type) {
       case PacketType.S_WELCOME: {
         this.lastSnapshotPlayers.clear();
+        this.lastFullSnapshot = null;
         const msg = decodeWelcome(buf);
         for (const l of this.listeners) l.onWelcome?.(msg);
         break;
       }
       case PacketType.S_ROOM_PLAYERS: {
         const msg = decodeRoomPlayers(buf);
+        const activeIds = new Set(msg.players.map((p) => p.id));
+        for (const existingId of this.lastSnapshotPlayers.keys()) {
+          if (!activeIds.has(existingId)) {
+            this.lastSnapshotPlayers.delete(existingId);
+          }
+        }
         for (const l of this.listeners) l.onRoomPlayers?.(msg);
         break;
       }
       case PacketType.S_SNAPSHOT: {
         const deltaSnap = decodeSnapshot(buf);
-        if (deltaSnap.isKeyframe) {
-          this.lastSnapshotPlayers.clear();
+        if (deltaSnap.serverTick === 0 && deltaSnap.players.length === 0) {
+          break;
         }
+
+        // Merge incoming quantized tuples onto persistent player map
         for (const p of deltaSnap.players) {
-          this.lastSnapshotPlayers.set(p.id, p);
+          if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+          const prev = this.lastSnapshotPlayers.get(p.id);
+          this.lastSnapshotPlayers.set(p.id, prev ? { ...prev, ...p } : p);
         }
+
+        // Only prune missing players on explicit keyframe sync
+        if (deltaSnap.isKeyframe && deltaSnap.players.length > 0) {
+          const keyframeIds = new Set(deltaSnap.players.map((p) => p.id));
+          for (const existingId of this.lastSnapshotPlayers.keys()) {
+            if (!keyframeIds.has(existingId)) {
+              this.lastSnapshotPlayers.delete(existingId);
+            }
+          }
+        }
+
         const fullSnap: GameSnapshot = {
           ...deltaSnap,
           players: Array.from(this.lastSnapshotPlayers.values()),
         };
+        this.lastFullSnapshot = fullSnap;
         for (const l of this.listeners) l.onSnapshot?.(fullSnap);
         break;
       }

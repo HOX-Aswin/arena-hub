@@ -122,7 +122,7 @@ export class NetcodeEngine {
     }
 
     const serverLocal = snapshot.players.find((p) => p.id === localPlayerId);
-    if (!serverLocal) return;
+    if (!serverLocal || !Number.isFinite(serverLocal.x) || !Number.isFinite(serverLocal.y)) return;
 
     this.localFlags = serverLocal.flags;
     this.localScore = serverLocal.score;
@@ -236,13 +236,17 @@ export class NetcodeEngine {
 
     const renderedPlayers: RenderedPlayerState[] = [];
     for (const p1 of s1.snapshot.players) {
+      if (!Number.isFinite(p1.x) || !Number.isFinite(p1.y)) continue;
+
       if (p1.id === localPlayerId && this.initializedLocal) {
+        const lx = Number.isFinite(this.predictedBody.x) ? this.predictedBody.x : p1.x;
+        const ly = Number.isFinite(this.predictedBody.y) ? this.predictedBody.y : p1.y;
         renderedPlayers.push({
           id: p1.id,
-          x: this.predictedBody.x,
-          y: this.predictedBody.y,
-          vx: this.predictedBody.vx,
-          vy: this.predictedBody.vy,
+          x: lx,
+          y: ly,
+          vx: Number.isFinite(this.predictedBody.vx) ? this.predictedBody.vx : 0,
+          vy: Number.isFinite(this.predictedBody.vy) ? this.predictedBody.vy : 0,
           dashCooldown: this.predictedBody.dashCooldown,
           flags: this.localFlags,
           score: this.localScore,
@@ -252,7 +256,7 @@ export class NetcodeEngine {
       }
 
       const p0 = s0ById.get(p1.id);
-      if (p0) {
+      if (p0 && Number.isFinite(p0.x) && Number.isFinite(p0.y)) {
         renderedPlayers.push({
           id: p1.id,
           x: p0.x + (p1.x - p0.x) * alpha,

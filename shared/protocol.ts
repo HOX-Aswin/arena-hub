@@ -453,6 +453,20 @@ export function decodeRoomPlayers(buf: ArrayBuffer): RoomPlayersMessage {
 }
 
 export function decodeSnapshot(buf: ArrayBuffer): GameSnapshot {
+  if (buf.byteLength < SNAPSHOT_HEADER_BYTES) {
+    return {
+      isKeyframe: false,
+      serverTick: 0,
+      serverTimeMs: 0,
+      gameState: RoomLifecycleState.LOBBY,
+      stateTimeRemaining: 0,
+      orbHolderId: 0,
+      orbX: 0,
+      orbY: 0,
+      players: [],
+    };
+  }
+
   const view = new DataView(buf);
   let offset = 1;
   const snapFlags = view.getUint8(offset); offset += 1;
@@ -462,12 +476,16 @@ export function decodeSnapshot(buf: ArrayBuffer): GameSnapshot {
   const gameState = view.getUint8(offset) as RoomLifecycleState; offset += 1;
   const stateTimeRemaining = view.getFloat32(offset, true); offset += 4;
   const orbHolderId = view.getUint16(offset, true); offset += 2;
-  const orbX = view.getInt16(offset, true) / 10; offset += 2;
-  const orbY = view.getInt16(offset, true) / 10; offset += 2;
+  const rawOrbX = view.getInt16(offset, true) / 10; offset += 2;
+  const rawOrbY = view.getInt16(offset, true) / 10; offset += 2;
   const count = view.getUint8(offset); offset += 1;
+
+  const orbX = Number.isFinite(rawOrbX) ? rawOrbX : 0;
+  const orbY = Number.isFinite(rawOrbY) ? rawOrbY : 0;
 
   const players: SnapshotPlayer[] = [];
   for (let i = 0; i < count; i++) {
+    if (offset + SNAPSHOT_PLAYER_BYTES > buf.byteLength) break;
     const id = view.getUint16(offset, true); offset += 2;
     const lastProcessedInputSeq = view.getUint32(offset, true); offset += 4;
     const qx = view.getInt16(offset, true); offset += 2;
@@ -477,7 +495,15 @@ export function decodeSnapshot(buf: ArrayBuffer): GameSnapshot {
     const qDash = view.getUint16(offset, true); offset += 2;
     const flags = view.getUint8(offset); offset += 1;
     const score = view.getUint16(offset, true); offset += 2;
-    players.push(dequantizePlayer([id, qx, qy, qvx, qvy, flags, score, lastProcessedInputSeq, qDash]));
+    const p = dequantizePlayer([id, qx, qy, qvx, qvy, flags, score, lastProcessedInputSeq, qDash]);
+    if (
+      Number.isFinite(p.x) &&
+      Number.isFinite(p.y) &&
+      Number.isFinite(p.vx) &&
+      Number.isFinite(p.vy)
+    ) {
+      players.push(p);
+    }
   }
 
   return {
@@ -485,7 +511,7 @@ export function decodeSnapshot(buf: ArrayBuffer): GameSnapshot {
     serverTick,
     serverTimeMs,
     gameState,
-    stateTimeRemaining,
+    stateTimeRemaining: Number.isFinite(stateTimeRemaining) ? stateTimeRemaining : 0,
     orbHolderId,
     orbX,
     orbY,
