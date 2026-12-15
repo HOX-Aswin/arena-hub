@@ -289,6 +289,13 @@ export function WaitingRoom({
                   </div>
                 </div>
 
+                {activeGames.length === 0 && (
+                  <div className="flex items-center gap-2 rounded-lg border border-dashed border-slate-800 bg-slate-900/50 px-3 py-2.5 text-xs text-slate-400">
+                    <Gamepad2 className="h-4 w-4 shrink-0 text-slate-500" />
+                    <span>No game modules registered yet — ready for upcoming games</span>
+                  </div>
+                )}
+
                 {config.selectionMode === 'random' ? (
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <span className="text-xs text-slate-300">
@@ -312,17 +319,9 @@ export function WaitingRoom({
                       ))}
                     </div>
                   </div>
-                ) : (
+                ) : activeGames.length > 0 ? (
                   <div className="pt-1">
-                    {activeGames.length === 0 ? (
-                      <div className="flex items-center gap-2 rounded-lg border border-dashed border-slate-800 bg-slate-900/50 px-3 py-2.5 text-xs text-slate-400">
-                        <Gamepad2 className="h-4 w-4 shrink-0 text-slate-500" />
-                        <span>
-                          No game plug-ins are registered yet. Switch to Random or register games to pick specific titles.
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="grid gap-2 sm:grid-cols-2">
                         {activeGames.map((game) => {
                           const selected = config.selectedGameIds.includes(game.id);
                           return (
@@ -355,10 +354,9 @@ export function WaitingRoom({
                             </button>
                           );
                         })}
-                      </div>
-                    )}
+                    </div>
                   </div>
-                )}
+                ) : null}
               </div>
 
               {/* Numeric / Enum Configuration Grid */}
