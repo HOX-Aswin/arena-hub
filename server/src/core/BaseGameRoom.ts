@@ -283,16 +283,19 @@ export abstract class BaseGameRoom {
 
   protected broadcastSnapshot(): void {
     const snap = this.buildSnapshot();
-    this.broadcastBinary(encodeSnapshot(snap));
+    this.broadcastBinary(encodeSnapshot(snap), true);
   }
 
   protected emitGameEvent(event: GameEvent): void {
     this.broadcastBinary(encodeGameEvent(event));
   }
 
-  protected broadcastBinary(buf: ArrayBuffer): void {
+  protected broadcastBinary(buf: ArrayBuffer, dropIfBackpressured = false): void {
     for (const player of this.players.values()) {
       if (player.ws.readyState === WebSocket.OPEN) {
+        if (dropIfBackpressured && player.ws.bufferedAmount > 65536) {
+          continue;
+        }
         player.ws.send(buf);
       }
     }
@@ -322,7 +325,7 @@ export abstract class BaseGameRoom {
       }
     }, tickMs);
 
-    // 20 Hz separated network snapshot broadcast
+    // 25 Hz separated network snapshot broadcast (decoupled from 30 Hz physics tick)
     const snapMs = Math.round(1000 / SNAPSHOT_HZ);
     this.snapshotInterval = setInterval(() => {
       if (

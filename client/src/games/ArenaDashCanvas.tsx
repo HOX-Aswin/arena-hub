@@ -20,6 +20,7 @@ import {
   ORB_RADIUS,
   PLAYER_PALETTE,
   PLAYER_RADIUS,
+  SNAPSHOT_HZ,
 } from '@shared/arenaPhysics';
 import {
   GameEventType,
@@ -808,7 +809,7 @@ export function ArenaDashCanvas({
               <strong className="text-slate-200">+25 pts</strong>!
             </p>
             <div className="border-t border-slate-800 pt-2 font-mono text-[10px] text-slate-500">
-              30Hz Auth · 20Hz Binary Snap · CSP + 80ms Interp
+              30Hz Auth · {SNAPSHOT_HZ}Hz Binary Snap · CSP + 80ms Interp
             </div>
           </div>
         </aside>

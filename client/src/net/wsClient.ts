@@ -33,11 +33,15 @@ export interface WsClientListeners {
   onError?: (err: ErrorMessage) => void;
 }
 
+const PING_EMA_WINDOW = 5;
+const PING_EMA_ALPHA = 2 / (PING_EMA_WINDOW + 1);
+
 class WsClient {
   private ws: WebSocket | null = null;
   private pingTimer: number | null = null;
   private reconnectTimer: number | null = null;
   private connectionState: ConnectionState = 'disconnected';
+  private pingSamples: number[] = [];
   private smoothedPingMs: number | null = null;
   private listeners = new Set<WsClientListeners>();
   private intentionallyClosed = false;
@@ -57,6 +61,8 @@ class WsClient {
     this.ws = ws;
 
     ws.onopen = () => {
+      this.pingSamples = [];
+      this.smoothedPingMs = null;
       this.setConnectionState('connected');
       this.sendPing();
       this.startPingLoop();
@@ -64,7 +70,24 @@ class WsClient {
 
     ws.onmessage = (event) => {
       if (!(event.data instanceof ArrayBuffer)) return;
-      this.handleBinaryPacket(event.data);
+      const buf = event.data;
+      if (getPacketType(buf) === PacketType.S_PONG) {
+        const { clientTimestamp: echoedT } = decodePong(buf);
+        const rtt = Math.max(0, Math.round(performance.now() - echoedT));
+        this.pingSamples.push(rtt);
+        if (this.pingSamples.length > PING_EMA_WINDOW) {
+          this.pingSamples.shift();
+        }
+        let ema = this.pingSamples[0];
+        for (let i = 1; i < this.pingSamples.length; i++) {
+          ema = this.pingSamples[i] * PING_EMA_ALPHA + ema * (1 - PING_EMA_ALPHA);
+        }
+        const rounded = Math.round(ema);
+        this.smoothedPingMs = rounded;
+        for (const l of this.listeners) l.onPingUpdate?.(rounded);
+        return;
+      }
+      this.handleBinaryPacket(buf);
     };
 
     ws.onclose = () => {
@@ -151,15 +174,6 @@ class WsClient {
   private handleBinaryPacket(buf: ArrayBuffer): void {
     const type = getPacketType(buf);
     switch (type) {
-      case PacketType.S_PONG: {
-        const { clientTimestamp } = decodePong(buf);
-        const rtt = Math.max(0, performance.now() - clientTimestamp);
-        this.smoothedPingMs =
-          this.smoothedPingMs === null ? rtt : this.smoothedPingMs * 0.7 + rtt * 0.3;
-        const rounded = Math.round(this.smoothedPingMs);
-        for (const l of this.listeners) l.onPingUpdate?.(rounded);
-        break;
-      }
       case PacketType.S_WELCOME: {
         const msg = decodeWelcome(buf);
         for (const l of this.listeners) l.onWelcome?.(msg);

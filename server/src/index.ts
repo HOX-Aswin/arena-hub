@@ -69,9 +69,14 @@ app.get('/api/rooms/:code', (req, res) => {
 });
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  perMessageDeflate: false,
+});
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  req.socket.setNoDelay(true);
   roomManager.handleConnection(ws);
 });
 

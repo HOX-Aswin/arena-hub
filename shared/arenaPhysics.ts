@@ -5,7 +5,7 @@ import type { InputState } from './protocol.js';
 
 export const SERVER_TICK_HZ = 30;
 export const FIXED_DT = 1 / SERVER_TICK_HZ; // 0.033333...s
-export const SNAPSHOT_HZ = 20;
+export const SNAPSHOT_HZ = 25;
 export const INTERP_DELAY_MS = 80;
 
 export const ARENA_WIDTH = 1200;
