@@ -50,6 +50,7 @@ class WsClient {
   private pingTimer: number | null = null;
   private reconnectTimer: number | null = null;
   private manualDisconnect = false;
+  private lastStateSync: StateSyncMessage | null = null;
   private listeners = new Set<WsClientListeners>();
 
   public subscribe(listener: WsClientListeners): () => void {
@@ -57,6 +58,10 @@ class WsClient {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  public getLastStateSync(): StateSyncMessage | null {
+    return this.lastStateSync;
   }
 
   public getConnectionState(): ConnectionState {
@@ -157,6 +162,7 @@ class WsClient {
   }
 
   public leaveRoom(): void {
+    this.lastStateSync = null;
     this.sendBinary(encodeSimpleCommand(PacketType.C_LEAVE_ROOM));
   }
 
@@ -225,6 +231,7 @@ class WsClient {
         break;
       }
       case PacketType.S_WELCOME: {
+        this.lastStateSync = null;
         const msg = decodeWelcome(buf);
         for (const listener of this.listeners) {
           listener.onWelcome?.(msg);
@@ -240,6 +247,7 @@ class WsClient {
       }
       case PacketType.S_STATE_SYNC: {
         const msg = decodeStateSync(buf);
+        this.lastStateSync = msg;
         for (const listener of this.listeners) {
           listener.onStateSync?.(msg);
         }
