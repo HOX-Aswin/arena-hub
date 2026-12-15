@@ -19,7 +19,7 @@ interface ActiveRoomState {
 
 function parseHashRoomCode(): string {
   const clean = window.location.hash.replace(/^#/, '').trim().toUpperCase();
-  return /^[A-Z0-9]{4}$/.test(clean) ? clean : '';
+  return /^[A-Z0-9]{3,8}$/.test(clean) ? clean : '';
 }
 
 function getInitialPlayerName(): string {
@@ -38,6 +38,7 @@ export function App() {
 
   const [playerName, setPlayerName] = useState<string>(getInitialPlayerName);
   const [selectedGameId, setSelectedGameId] = useState<string>('arena-dash');
+  const [customCode, setCustomCode] = useState<string>('');
   const [joinCode, setJoinCode] = useState<string>(initialHashCode);
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [pingMs, setPingMs] = useState<number | null>(null);
@@ -141,13 +142,14 @@ export function App() {
 
   const handleCreateRoom = () => {
     setErrorMsg(null);
-    wsClient.createRoom(selectedGameId, playerName.trim() || 'Pilot');
+    const trimmedCustom = customCode.trim().toUpperCase();
+    wsClient.createRoom(selectedGameId, playerName.trim() || 'Pilot', trimmedCustom || undefined);
   };
 
   const handleJoinRoom = () => {
     const code = joinCode.trim().toUpperCase();
-    if (code.length !== 4) {
-      setErrorMsg('Please enter a valid 4-character room code.');
+    if (!/^[A-Z0-9]{3,8}$/.test(code)) {
+      setErrorMsg('Please enter a valid 3–8 character room code.');
       return;
     }
     setErrorMsg(null);
@@ -176,6 +178,8 @@ export function App() {
         onPlayerNameChange={handlePlayerNameChange}
         selectedGameId={selectedGameId}
         onSelectGame={setSelectedGameId}
+        customCode={customCode}
+        onCustomCodeChange={setCustomCode}
         joinCode={joinCode}
         onJoinCodeChange={setJoinCode}
         onCreateRoom={handleCreateRoom}

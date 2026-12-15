@@ -137,8 +137,8 @@ class WsClient {
     return this.smoothedPingMs !== null ? Math.round(this.smoothedPingMs) : null;
   }
 
-  public createRoom(gameId: string, playerName: string): void {
-    this.sendBinary(encodeCreateRoom(gameId, playerName));
+  public createRoom(gameId: string, playerName: string, customCode?: string): void {
+    this.sendBinary(encodeCreateRoom(gameId, playerName, customCode));
   }
 
   public joinRoom(roomCode: string, playerName: string): void {
