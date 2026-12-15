@@ -4,9 +4,10 @@ import type { ConnectionState } from '../net/wsClient';
 interface PingBadgeProps {
   connectionState: ConnectionState;
   pingMs: number | null;
+  compact?: boolean;
 }
 
-export function PingBadge({ connectionState, pingMs }: PingBadgeProps) {
+export function PingBadge({ connectionState, pingMs, compact = false }: PingBadgeProps) {
   let colorClass = 'border-slate-700 bg-slate-900/80 text-slate-400';
   let dotClass = 'bg-slate-500';
   let label = 'Offline';
@@ -38,11 +39,13 @@ export function PingBadge({ connectionState, pingMs }: PingBadgeProps) {
   return (
     <div
       data-testid="ping-indicator"
-      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-mono font-semibold tracking-wide ${colorClass}`}
+      className={`inline-flex shrink-0 items-center rounded-full border font-mono font-semibold tracking-wide ${
+        compact ? 'gap-1.5 px-2 py-0.5 text-[11px]' : 'gap-2 px-3 py-1 text-xs'
+      } ${colorClass}`}
       title="Live WebSocket round-trip latency"
     >
       <span className={`h-2 w-2 rounded-full ${dotClass}`} />
-      <Activity className="h-3.5 w-3.5 opacity-80" />
+      {!compact && <Activity className="h-3.5 w-3.5 opacity-80" />}
       <span>{label}</span>
     </div>
   );

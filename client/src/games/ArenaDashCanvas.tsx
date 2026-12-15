@@ -6,9 +6,7 @@ import {
   Maximize2,
   Minimize2,
   RotateCcw,
-  Smartphone,
   Trophy,
-  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -96,12 +94,8 @@ export function ArenaDashCanvas({
   const [isTouchDevice] = useState<boolean>(() => detectTouchDevice());
   const [touchEnabled, setTouchEnabled] = useState<boolean>(() => detectTouchDevice());
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+    typeof window !== 'undefined' ? window.innerWidth <= 900 : false
   );
-  const [isNarrowPortrait, setIsNarrowPortrait] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 640 && window.innerHeight > window.innerWidth : false
-  );
-  const [rotateBannerDismissed, setRotateBannerDismissed] = useState<boolean>(false);
   const firstTouchAttemptedRef = useRef(false);
 
   const isEdgeToEdge = isTouchDevice || isMobileViewport || fullscreen.isFullscreen;
@@ -129,8 +123,7 @@ export function ArenaDashCanvas({
     document.body.classList.add('arena-touch-lock');
 
     const updateOrientation = () => {
-      setIsMobileViewport(window.innerWidth < 1024);
-      setIsNarrowPortrait(window.innerWidth < 640 && window.innerHeight > window.innerWidth);
+      setIsMobileViewport(window.innerWidth <= 900);
     };
     window.addEventListener('resize', updateOrientation);
     window.addEventListener('orientationchange', updateOrientation);
@@ -556,15 +549,24 @@ export function ArenaDashCanvas({
       ref={arenaStageRef}
       className={
         isEdgeToEdge
-          ? 'absolute inset-0 flex items-center justify-center overflow-hidden bg-[#090d16]'
+          ? 'relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#090d16]'
           : 'relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl shadow-cyan-950/20'
       }
     >
       <canvas ref={canvasRef} className="block bg-[#060a18]" />
 
+      {/* Virtual Joystick & Multi-Touch Action Overlay strictly inside canvas container */}
+      <TouchControls
+        enabled={showTouchOverlay}
+        onDirectionChange={handleTouchDirection}
+        onDashTrigger={handleTouchDash}
+        dashCooldown={hudWorld.dashCooldown}
+        dashCooldownMax={DASH_COOLDOWN_SEC}
+      />
+
       {/* COUNTDOWN OVERLAY */}
       {gameState === RoomLifecycleState.COUNTDOWN && (
-        <div className="pointer-events-none absolute inset-0 z-[58] flex flex-col items-center justify-center bg-slate-950/55 backdrop-blur-[2px]">
+        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/55 backdrop-blur-[2px]">
           <div className="text-xs font-semibold uppercase tracking-[0.28em] text-cyan-300">
             Match Starting
           </div>
@@ -581,7 +583,7 @@ export function ArenaDashCanvas({
 
       {/* GAME OVER PODIUM OVERLAY */}
       {gameState === RoomLifecycleState.GAME_OVER && (
-        <div className="absolute inset-0 z-[70] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-md">
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-md">
           <div className="w-full max-w-md rounded-2xl border border-slate-700/80 bg-slate-900/95 p-5 shadow-2xl sm:p-6">
             <div className="flex items-center justify-center gap-2 text-amber-300">
               <Trophy className="h-6 w-6 sm:h-7 sm:w-7" />
@@ -671,75 +673,116 @@ export function ArenaDashCanvas({
       <div
         ref={arenaWrapperRef}
         onPointerDownCapture={handleFirstTouchFullscreen}
-        className="arena-touch-lock fixed inset-0 z-50 h-dvh w-screen overflow-hidden bg-[#090d16]"
+        className="arena-touch-lock fixed inset-0 z-50 flex h-dvh w-screen flex-col overflow-hidden bg-[#090d16]"
       >
-        {arenaStage}
-
-        {/* Floating Top HUD over the top edge (does not shrink canvas height) */}
-        <div
-          className="pointer-events-none absolute inset-x-0 top-0 z-[60] flex flex-col gap-1.5"
+        {/* Dedicated Slim Single-Row Top HUD Strip (never covers arena canvas) */}
+        <header
+          className="flex h-10 max-h-[40px] shrink-0 items-center justify-between gap-1.5 overflow-hidden border-b border-slate-800/80 bg-slate-950/95 whitespace-nowrap"
           style={{
-            paddingTop: 'max(0.4rem, env(safe-area-inset-top))',
-            paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
-            paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
+            padding:
+              '4px max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left))',
           }}
         >
-          {hudControls}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-cyan-300">
+              #{roomCode}
+            </span>
+            <span
+              className={`rounded px-1.5 py-0.5 font-mono text-xs font-bold ${
+                gameState === RoomLifecycleState.PLAYING && timeSeconds <= 10
+                  ? 'animate-pulse bg-rose-500/20 text-rose-300'
+                  : 'bg-slate-900 text-white'
+              }`}
+            >
+              {formattedClock}
+            </span>
+          </div>
 
-          {/* Narrow portrait scoreboard pills */}
-          <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto sm:hidden">
+          {/* Compact Top Player Scores */}
+          <div
+            data-testid="mobile-scoreboard"
+            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+          >
             {scoreboardRows.map((p) => {
               const color = PLAYER_PALETTE[p.colorIndex % PLAYER_PALETTE.length].fill;
               const isCarrier = p.id === hudWorld.orbHolderId;
               return (
                 <div
                   key={p.id}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs backdrop-blur-sm ${
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] ${
                     isCarrier
                       ? 'border-rose-500/50 bg-rose-500/20 text-white'
-                      : 'border-slate-800 bg-slate-900/75 text-slate-200'
+                      : 'border-slate-800 bg-slate-900/90 text-slate-200'
                   }`}
                 >
                   <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
-                  <span className="max-w-[76px] truncate font-medium">{p.name}</span>
-                  {isCarrier && <Crown className="h-3 w-3 text-amber-400" />}
+                  <span className="max-w-[52px] truncate font-medium">{p.name}</span>
+                  {isCarrier && <Crown className="h-2.5 w-2.5 text-amber-400" />}
                   <span className="font-mono font-bold text-cyan-300">{p.score}</span>
                 </div>
               );
             })}
           </div>
 
-          {/* Dismissible Portrait Orientation Hint */}
-          {isNarrowPortrait && !rotateBannerDismissed && (
-            <div
-              data-testid="rotate-banner"
-              className="pointer-events-auto flex items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/15 px-3 py-1 text-xs text-cyan-200 backdrop-blur-sm"
+          {/* Live Ping + Icon-Only Controls */}
+          <div className="flex shrink-0 items-center gap-1">
+            <PingBadge connectionState={connectionState} pingMs={pingMs} compact />
+
+            <button
+              type="button"
+              data-testid="touch-controls-toggle"
+              onClick={() => setTouchEnabled((prev) => !prev)}
+              aria-pressed={touchEnabled}
+              aria-label="Toggle Touch Controls"
+              title={touchEnabled ? 'Hide Touch Controls' : 'Show Touch Controls'}
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition ${
+                touchEnabled
+                  ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
+                  : 'border-slate-700 bg-slate-800/80 text-slate-300'
+              }`}
             >
-              <div className="flex items-center gap-2">
-                <Smartphone className="h-3.5 w-3.5 shrink-0 rotate-90 text-cyan-300" />
-                <span>Rotate to Landscape for best view</span>
-              </div>
+              <Gamepad2 className="h-3.5 w-3.5" />
+            </button>
+
+            {fullscreen.isSupported && (
               <button
                 type="button"
-                data-testid="dismiss-rotate-banner"
-                onClick={() => setRotateBannerDismissed(true)}
-                aria-label="Dismiss rotate hint"
-                className="rounded p-0.5 text-cyan-300 hover:bg-cyan-400/20"
+                data-testid="fullscreen-toggle"
+                onClick={() => fullscreen.toggleFullscreen(true)}
+                aria-pressed={fullscreen.isFullscreen}
+                aria-label={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                title={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition ${
+                  fullscreen.isFullscreen
+                    ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
+                    : 'border-slate-700 bg-slate-800/80 text-slate-300'
+                }`}
               >
-                <X className="h-3.5 w-3.5" />
+                {fullscreen.isFullscreen ? (
+                  <Minimize2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" />
+                )}
               </button>
-            </div>
-          )}
-        </div>
+            )}
 
-        {/* Virtual Joystick & Multi-Touch Action Overlay */}
-        <TouchControls
-          enabled={showTouchOverlay}
-          onDirectionChange={handleTouchDirection}
-          onDashTrigger={handleTouchDash}
-          dashCooldown={hudWorld.dashCooldown}
-          dashCooldownMax={DASH_COOLDOWN_SEC}
-        />
+            <button
+              type="button"
+              onClick={() => {
+                fullscreen.exitFullscreen();
+                onLeaveRoom();
+              }}
+              aria-label="Leave Room"
+              title="Leave Room"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-slate-800/80 text-slate-200 transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </header>
+
+        {/* Full-Height Remaining Canvas Container */}
+        {arenaStage}
       </div>
     );
   }
@@ -814,15 +857,6 @@ export function ArenaDashCanvas({
           </div>
         </aside>
       </div>
-
-      {/* Virtual Joystick & Multi-Touch Action Overlay */}
-      <TouchControls
-        enabled={showTouchOverlay}
-        onDirectionChange={handleTouchDirection}
-        onDashTrigger={handleTouchDash}
-        dashCooldown={hudWorld.dashCooldown}
-        dashCooldownMax={DASH_COOLDOWN_SEC}
-      />
     </div>
   );
 }

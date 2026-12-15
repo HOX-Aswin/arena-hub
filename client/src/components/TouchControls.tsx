@@ -214,7 +214,7 @@ export function TouchControls({
   return (
     <div
       data-testid="touch-controls-overlay"
-      className="pointer-events-none fixed inset-x-0 bottom-0 top-14 z-[55] select-none"
+      className="pointer-events-none absolute inset-0 z-20 select-none"
       style={{
         touchAction: 'none',
         userSelect: 'none',
@@ -236,13 +236,14 @@ export function TouchControls({
         {/* Subtle bottom-left anchor hint when idle */}
         {!joystick.active && (
           <div
-            className="pointer-events-none absolute flex h-24 w-24 items-center justify-center rounded-full border border-dashed border-cyan-400/30 bg-slate-950/25 backdrop-blur-[1px]"
+            className="pointer-events-none absolute flex h-20 w-20 items-center justify-center rounded-full border border-dashed border-cyan-400/50 bg-slate-950/35 backdrop-blur-[1px] sm:h-24 sm:w-24"
             style={{
-              bottom: 'max(1.25rem, calc(env(safe-area-inset-bottom) + 0.75rem))',
-              left: 'max(1.25rem, calc(env(safe-area-inset-left) + 0.75rem))',
+              opacity: 0.55,
+              bottom: 'max(0.75rem, calc(env(safe-area-inset-bottom) + 0.5rem))',
+              left: 'max(0.75rem, calc(env(safe-area-inset-left) + 0.5rem))',
             }}
           >
-            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-cyan-400/40 bg-cyan-400/10 text-[9px] font-bold tracking-widest text-cyan-300/80">
+            <div className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-400/50 bg-cyan-400/15 text-[9px] font-bold tracking-widest text-cyan-300">
               MOVE
             </div>
           </div>
@@ -250,7 +251,11 @@ export function TouchControls({
 
         {/* Active floating joystick anchored at touch point */}
         {joystick.active && (
-          <div data-testid="touch-joystick-active" className="pointer-events-none">
+          <div
+            data-testid="touch-joystick-active"
+            className="pointer-events-none"
+            style={{ opacity: 0.85 }}
+          >
             {/* Outer Base */}
             <div
               className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-cyan-400/50 bg-slate-900/45 shadow-[0_0_24px_rgba(0,245,212,0.18)] backdrop-blur-sm"
@@ -277,8 +282,8 @@ export function TouchControls({
       <div
         className="pointer-events-none absolute flex items-end gap-3"
         style={{
-          bottom: 'max(1.25rem, calc(env(safe-area-inset-bottom) + 0.75rem))',
-          right: 'max(1.25rem, calc(env(safe-area-inset-right) + 0.75rem))',
+          bottom: 'max(0.75rem, calc(env(safe-area-inset-bottom) + 0.5rem))',
+          right: 'max(0.75rem, calc(env(safe-area-inset-right) + 0.5rem))',
         }}
       >
         {extraActions?.map((action) => (
@@ -290,8 +295,8 @@ export function TouchControls({
               e.stopPropagation();
               action.onTrigger();
             }}
-            className="pointer-events-auto flex h-16 w-16 items-center justify-center rounded-full border-2 border-pink-400/60 bg-slate-900/70 text-xs font-bold text-pink-200 shadow-lg backdrop-blur-sm active:scale-95"
-            style={{ touchAction: 'none' }}
+            className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-full border-2 border-pink-400/60 bg-slate-900/70 text-xs font-bold text-pink-200 shadow-lg backdrop-blur-sm active:scale-95"
+            style={{ touchAction: 'none', opacity: 0.55 }}
           >
             {action.label}
           </button>
@@ -304,14 +309,14 @@ export function TouchControls({
           onPointerUp={handleDashRelease}
           onPointerCancel={handleDashRelease}
           aria-label="Dash"
-          className={`pointer-events-auto relative flex h-20 w-20 flex-col items-center justify-center rounded-full border shadow-xl backdrop-blur-sm transition-transform ${
+          className={`pointer-events-auto relative flex h-[72px] w-[72px] flex-col items-center justify-center rounded-full border shadow-xl backdrop-blur-sm transition-transform sm:h-20 sm:w-20 ${
             dashPointerId !== null ? 'scale-90' : 'scale-100'
           } ${
             isDashReady
               ? 'border-cyan-400/70 bg-cyan-500/25 text-white shadow-cyan-500/25'
               : 'border-slate-600/70 bg-slate-900/75 text-slate-300'
           }`}
-          style={{ touchAction: 'none' }}
+          style={{ touchAction: 'none', opacity: dashPointerId !== null ? 0.85 : 0.55 }}
         >
           {/* Cooldown SVG Ring */}
           <svg
