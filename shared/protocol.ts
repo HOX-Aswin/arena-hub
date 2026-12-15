@@ -160,42 +160,32 @@ export function encodeInput(input: InputState): ArrayBuffer {
   return buf;
 }
 
-export function encodeCreateRoom(
-  gameId: string,
-  playerName: string,
-  customCode?: string
-): ArrayBuffer {
+export function encodeCreateRoom(gameId: string, playerName: string): ArrayBuffer {
   const gameBytes = textEncoder.encode(gameId.slice(0, 64));
   const nameBytes = textEncoder.encode(playerName.slice(0, 24));
-  const cleanCustom = customCode ? customCode.trim().slice(0, 32) : '';
-  const customBytes = textEncoder.encode(cleanCustom);
-  const buf = new ArrayBuffer(4 + gameBytes.length + nameBytes.length + customBytes.length);
+  const buf = new ArrayBuffer(3 + gameBytes.length + nameBytes.length);
   const view = new DataView(buf);
   const bytes = new Uint8Array(buf);
-  let offset = 0;
-  view.setUint8(offset, PacketType.C_CREATE_ROOM); offset += 1;
-  view.setUint8(offset, gameBytes.length); offset += 1;
-  bytes.set(gameBytes, offset); offset += gameBytes.length;
-  view.setUint8(offset, nameBytes.length); offset += 1;
-  bytes.set(nameBytes, offset); offset += nameBytes.length;
-  view.setUint8(offset, customBytes.length); offset += 1;
-  bytes.set(customBytes, offset);
+  view.setUint8(0, PacketType.C_CREATE_ROOM);
+  view.setUint8(1, gameBytes.length);
+  bytes.set(gameBytes, 2);
+  const nameOffset = 2 + gameBytes.length;
+  view.setUint8(nameOffset, nameBytes.length);
+  bytes.set(nameBytes, nameOffset + 1);
   return buf;
 }
 
 export function encodeJoinRoom(roomCode: string, playerName: string): ArrayBuffer {
-  const cleanCode = roomCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+  const cleanCode = roomCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4).padEnd(4, ' ');
   const codeBytes = textEncoder.encode(cleanCode);
   const nameBytes = textEncoder.encode(playerName.slice(0, 24));
-  const buf = new ArrayBuffer(3 + codeBytes.length + nameBytes.length);
+  const buf = new ArrayBuffer(6 + nameBytes.length);
   const view = new DataView(buf);
   const bytes = new Uint8Array(buf);
-  let offset = 0;
-  view.setUint8(offset, PacketType.C_JOIN_ROOM); offset += 1;
-  view.setUint8(offset, codeBytes.length); offset += 1;
-  bytes.set(codeBytes, offset); offset += codeBytes.length;
-  view.setUint8(offset, nameBytes.length); offset += 1;
-  bytes.set(nameBytes, offset);
+  view.setUint8(0, PacketType.C_JOIN_ROOM);
+  bytes.set(codeBytes.subarray(0, 4), 1);
+  view.setUint8(5, nameBytes.length);
+  bytes.set(nameBytes, 6);
   return buf;
 }
 
@@ -220,18 +210,17 @@ export function encodePong(clientTimestamp: number, serverTimestamp: number): Ar
 
 export function encodeWelcome(msg: WelcomeMessage): ArrayBuffer {
   const gameBytes = textEncoder.encode(msg.gameId.slice(0, 64));
-  const codeBytes = textEncoder.encode(msg.roomCode.slice(0, 16));
-  const buf = new ArrayBuffer(12 + codeBytes.length + gameBytes.length);
+  const codeBytes = textEncoder.encode(msg.roomCode.slice(0, 4).padEnd(4, ' '));
+  const buf = new ArrayBuffer(15 + gameBytes.length);
   const view = new DataView(buf);
   const bytes = new Uint8Array(buf);
   let offset = 0;
   view.setUint8(offset, PacketType.S_WELCOME); offset += 1;
   view.setUint16(offset, msg.playerId, true); offset += 2;
   view.setUint16(offset, msg.hostId, true); offset += 2;
+  bytes.set(codeBytes.subarray(0, 4), offset); offset += 4;
   view.setUint8(offset, msg.state); offset += 1;
   view.setFloat32(offset, msg.stateTimer, true); offset += 4;
-  view.setUint8(offset, codeBytes.length); offset += 1;
-  bytes.set(codeBytes, offset); offset += codeBytes.length;
   view.setUint8(offset, gameBytes.length); offset += 1;
   bytes.set(gameBytes, offset);
   return buf;
@@ -344,37 +333,23 @@ export function decodeInput(buf: ArrayBuffer): InputState {
   return { seq, ...unpackInputFlags(flags) };
 }
 
-export function decodeCreateRoom(buf: ArrayBuffer): {
-  gameId: string;
-  playerName: string;
-  customCode?: string;
-} {
+export function decodeCreateRoom(buf: ArrayBuffer): { gameId: string; playerName: string } {
   const view = new DataView(buf);
   const bytes = new Uint8Array(buf);
-  let offset = 1;
-  const gameLen = view.getUint8(offset); offset += 1;
-  const gameId = textDecoder.decode(bytes.subarray(offset, offset + gameLen)); offset += gameLen;
-  const nameLen = view.getUint8(offset); offset += 1;
-  const playerName = textDecoder.decode(bytes.subarray(offset, offset + nameLen)); offset += nameLen;
-  let customCode: string | undefined;
-  if (offset < buf.byteLength) {
-    const customLen = view.getUint8(offset); offset += 1;
-    if (customLen > 0) {
-      customCode = textDecoder.decode(bytes.subarray(offset, offset + customLen));
-    }
-  }
-  return { gameId, playerName, customCode };
+  const gameLen = view.getUint8(1);
+  const gameId = textDecoder.decode(bytes.subarray(2, 2 + gameLen));
+  const nameOffset = 2 + gameLen;
+  const nameLen = view.getUint8(nameOffset);
+  const playerName = textDecoder.decode(bytes.subarray(nameOffset + 1, nameOffset + 1 + nameLen));
+  return { gameId, playerName };
 }
 
 export function decodeJoinRoom(buf: ArrayBuffer): { roomCode: string; playerName: string } {
   const view = new DataView(buf);
   const bytes = new Uint8Array(buf);
-  let offset = 1;
-  const codeLen = view.getUint8(offset); offset += 1;
-  const roomCode = textDecoder.decode(bytes.subarray(offset, offset + codeLen)).trim().toUpperCase();
-  offset += codeLen;
-  const nameLen = view.getUint8(offset); offset += 1;
-  const playerName = textDecoder.decode(bytes.subarray(offset, offset + nameLen));
+  const roomCode = textDecoder.decode(bytes.subarray(1, 5)).trim().toUpperCase();
+  const nameLen = view.getUint8(5);
+  const playerName = textDecoder.decode(bytes.subarray(6, 6 + nameLen));
   return { roomCode, playerName };
 }
 
@@ -392,10 +367,9 @@ export function decodeWelcome(buf: ArrayBuffer): WelcomeMessage {
   let offset = 1;
   const playerId = view.getUint16(offset, true); offset += 2;
   const hostId = view.getUint16(offset, true); offset += 2;
+  const roomCode = textDecoder.decode(bytes.subarray(offset, offset + 4)).trim(); offset += 4;
   const state = view.getUint8(offset) as RoomLifecycleState; offset += 1;
   const stateTimer = view.getFloat32(offset, true); offset += 4;
-  const codeLen = view.getUint8(offset); offset += 1;
-  const roomCode = textDecoder.decode(bytes.subarray(offset, offset + codeLen)).trim(); offset += codeLen;
   const gameIdLen = view.getUint8(offset); offset += 1;
   const gameId = textDecoder.decode(bytes.subarray(offset, offset + gameIdLen));
   return { playerId, hostId, roomCode, gameId, state, stateTimer };

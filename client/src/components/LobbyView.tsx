@@ -10,8 +10,6 @@ interface LobbyViewProps {
   onPlayerNameChange: (name: string) => void;
   selectedGameId: string;
   onSelectGame: (gameId: string) => void;
-  customCode: string;
-  onCustomCodeChange: (code: string) => void;
   joinCode: string;
   onJoinCodeChange: (code: string) => void;
   onCreateRoom: () => void;
@@ -26,8 +24,6 @@ export function LobbyView({
   onPlayerNameChange,
   selectedGameId,
   onSelectGame,
-  customCode,
-  onCustomCodeChange,
   joinCode,
   onJoinCodeChange,
   onCreateRoom,
@@ -54,7 +50,6 @@ export function LobbyView({
 
   const isConnected = connectionState === 'connected';
   const cleanJoinCode = joinCode.trim().toUpperCase();
-  const isJoinCodeValid = /^[A-Z0-9]{3,8}$/.test(cleanJoinCode);
   const canSubmitName = playerName.trim().length > 0;
 
   return (
@@ -105,35 +100,11 @@ export function LobbyView({
             />
           </div>
 
-          <div className="flex flex-col gap-3">
-            <div>
-              <label
-                htmlFor="custom-room-code-input"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-400"
-              >
-                Custom Room Code (Optional)
-              </label>
-              <input
-                id="custom-room-code-input"
-                type="text"
-                maxLength={8}
-                value={customCode}
-                onChange={(e) => onCustomCodeChange(e.target.value.toUpperCase())}
-                placeholder="AUTO (or e.g. ARENA1)"
-                className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950/90 px-4 py-2.5 font-mono text-sm font-semibold tracking-wider text-white placeholder-slate-500 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/20"
-              />
-            </div>
-
+          <div className="flex flex-wrap items-center gap-3">
             <button
-              onClick={() => {
-                const trimmed = customCode.trim().toUpperCase();
-                if (trimmed !== customCode) {
-                  onCustomCodeChange(trimmed);
-                }
-                onCreateRoom();
-              }}
+              onClick={onCreateRoom}
               disabled={!isConnected || !canSubmitName}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-cyan-500/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-cyan-500/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Plus className="h-4 w-4" />
               Create Room
@@ -141,21 +112,21 @@ export function LobbyView({
           </div>
         </div>
 
-        {/* Join Room by Code */}
+        {/* Join Room by 4-char Code */}
         <div className="flex flex-col justify-between gap-4 rounded-xl border border-slate-800 bg-slate-950/75 p-5">
           <div>
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               Join Existing Room
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              Enter a 3–8 character room code or open a shared <code className="text-cyan-400">/#CODE</code> link.
+              Enter a 4-character room code or open a shared <code className="text-cyan-400">/#CODE</code> link.
             </p>
           </div>
 
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (isConnected && canSubmitName && isJoinCodeValid) {
+              if (isConnected && canSubmitName && cleanJoinCode.length === 4) {
                 onJoinRoom();
               }
             }}
@@ -163,18 +134,18 @@ export function LobbyView({
           >
             <input
               type="text"
-              maxLength={8}
+              maxLength={4}
               value={joinCode}
               onChange={(e) =>
                 onJoinCodeChange(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
               }
-              placeholder="ARENA1"
+              placeholder="ABCD"
               aria-label="Room Code"
-              className="w-40 rounded-xl border border-slate-700 bg-slate-900 px-3 py-3 text-center font-mono text-base font-bold tracking-[0.15em] text-white placeholder-slate-600 outline-none transition focus:border-cyan-400"
+              className="w-36 rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-center font-mono text-lg font-bold tracking-[0.25em] text-white placeholder-slate-600 outline-none transition focus:border-cyan-400"
             />
             <button
               type="submit"
-              disabled={!isConnected || !canSubmitName || !isJoinCodeValid}
+              disabled={!isConnected || !canSubmitName || cleanJoinCode.length !== 4}
               className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-4 py-3 text-sm font-bold text-cyan-200 transition hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Join Room

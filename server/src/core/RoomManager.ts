@@ -19,7 +19,6 @@ interface ClientSession {
 }
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const CUSTOM_CODE_REGEX = /^[A-Z0-9]{3,8}$/;
 
 export class RoomManager {
   private rooms = new Map<string, BaseGameRoom>();
@@ -78,34 +77,14 @@ export class RoomManager {
       }
 
       case PacketType.C_CREATE_ROOM: {
-        const { gameId, playerName, customCode } = decodeCreateRoom(buf);
+        const { gameId, playerName } = decodeCreateRoom(buf);
         const game = this.registry.get(gameId);
         if (!game) {
           this.sendError(session.ws, 404, `Game "${gameId}" is not available yet.`);
           return;
         }
-
-        const normalizedCustom = customCode?.trim().toUpperCase() ?? '';
-        let code: string;
-        if (normalizedCustom.length > 0) {
-          if (!CUSTOM_CODE_REGEX.test(normalizedCustom)) {
-            this.sendError(session.ws, 400, 'Room code must be 3–8 letters or numbers');
-            return;
-          }
-          if (this.rooms.has(normalizedCustom)) {
-            this.sendError(
-              session.ws,
-              409,
-              'Room code already in use — pick another or leave blank'
-            );
-            return;
-          }
-          code = normalizedCustom;
-        } else {
-          code = this.generateUniqueCode();
-        }
-
         this.detachFromRoom(session);
+        const code = this.generateUniqueCode();
         const room = game.createRoom(code, (emptyCode) => {
           this.rooms.delete(emptyCode);
         });
