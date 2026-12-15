@@ -364,12 +364,18 @@ export function decodePing(buf: ArrayBuffer): { clientTimestamp: number } {
 }
 
 export function decodeCreateRoom(buf: ArrayBuffer): { gameId: string; playerName: string } {
+  if (buf.byteLength < 3) {
+    return { gameId: '', playerName: '' };
+  }
   const view = new DataView(buf);
   const bytes = new Uint8Array(buf);
-  const gameLen = view.getUint8(1);
+  const gameLen = Math.min(view.getUint8(1), Math.max(0, buf.byteLength - 3));
   const gameId = textDecoder.decode(bytes.subarray(2, 2 + gameLen));
   const nameOffset = 2 + gameLen;
-  const nameLen = view.getUint8(nameOffset);
+  if (nameOffset >= buf.byteLength) {
+    return { gameId, playerName: '' };
+  }
+  const nameLen = Math.min(view.getUint8(nameOffset), Math.max(0, buf.byteLength - nameOffset - 1));
   const playerName = textDecoder.decode(bytes.subarray(nameOffset + 1, nameOffset + 1 + nameLen));
   return { gameId, playerName };
 }
