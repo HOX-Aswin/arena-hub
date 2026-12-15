@@ -101,15 +101,14 @@ export function App() {
         );
       },
       onSnapshot: (snap) => {
-        setRoom((prev) =>
-          prev
-            ? {
-                ...prev,
-                state: snap.gameState,
-                stateTimer: snap.stateTimeRemaining,
-              }
-            : null
-        );
+        setRoom((prev) => {
+          if (!prev || prev.state === snap.gameState) return prev;
+          return {
+            ...prev,
+            state: snap.gameState,
+            stateTimer: snap.stateTimeRemaining,
+          };
+        });
       },
       onError: (err) => {
         setErrorMsg(err.message);

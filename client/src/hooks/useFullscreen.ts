@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
 
 interface WebkitDocument extends Document {
   webkitFullscreenEnabled?: boolean;
@@ -151,11 +151,14 @@ export function useFullscreen(
     [enterFullscreen, exitFullscreen]
   );
 
-  return {
-    isFullscreen,
-    isSupported,
-    enterFullscreen,
-    exitFullscreen,
-    toggleFullscreen,
-  };
+  return useMemo(
+    () => ({
+      isFullscreen,
+      isSupported,
+      enterFullscreen,
+      exitFullscreen,
+      toggleFullscreen,
+    }),
+    [isFullscreen, isSupported, enterFullscreen, exitFullscreen, toggleFullscreen]
+  );
 }

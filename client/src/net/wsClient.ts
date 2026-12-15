@@ -212,7 +212,7 @@ class WsClient {
         for (const p of deltaSnap.players) {
           if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
           const prev = this.lastSnapshotPlayers.get(p.id);
-          this.lastSnapshotPlayers.set(p.id, prev ? { ...prev, ...p } : p);
+          this.lastSnapshotPlayers.set(p.id, prev ? { ...prev, ...p } : { ...p });
         }
 
         // Only prune missing players on explicit keyframe sync
@@ -227,7 +227,7 @@ class WsClient {
 
         const fullSnap: GameSnapshot = {
           ...deltaSnap,
-          players: Array.from(this.lastSnapshotPlayers.values()),
+          players: Array.from(this.lastSnapshotPlayers.values(), (p) => ({ ...p })),
         };
         this.lastFullSnapshot = fullSnap;
         for (const l of this.listeners) l.onSnapshot?.(fullSnap);

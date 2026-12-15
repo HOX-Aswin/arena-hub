@@ -146,7 +146,9 @@ export function ArenaDashCanvas({
     const canvas = canvasRef.current;
     if (!stage || !canvas) return;
 
-    const updateCanvasSize = (availW: number, availH: number) => {
+    const updateCanvasSize = () => {
+      const availW = stage.clientWidth;
+      const availH = stage.clientHeight;
       if (availW <= 0 || availH <= 0) return;
       const aspect = ARENA_WIDTH / ARENA_HEIGHT;
       let displayW = availW;
@@ -190,13 +192,10 @@ export function ArenaDashCanvas({
       }
     };
 
-    const rect = stage.getBoundingClientRect();
-    updateCanvasSize(rect.width, rect.height);
+    updateCanvasSize();
 
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        updateCanvasSize(entry.contentRect.width, entry.contentRect.height);
-      }
+    const observer = new ResizeObserver(() => {
+      updateCanvasSize();
     });
     observer.observe(stage);
 
@@ -616,8 +615,8 @@ export function ArenaDashCanvas({
       ref={arenaStageRef}
       className={
         isEdgeToEdge
-          ? 'relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#090d16]'
-          : 'relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl shadow-cyan-950/20'
+          ? 'relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-[#090d16]'
+          : 'relative flex h-full min-h-0 w-full min-w-0 items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl shadow-cyan-950/20'
       }
     >
       <canvas ref={canvasRef} className="block bg-[#060a18]" />
@@ -940,6 +939,10 @@ function drawArena(
 ): void {
   if (canvas.width <= 0 || canvas.height <= 0) return;
 
+  // Clear entire canvas buffer solidly before transforms/shake
+  ctx.fillStyle = '#060a18';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
   ctx.save();
   ctx.scale(canvas.width / ARENA_WIDTH, canvas.height / ARENA_HEIGHT);
 
@@ -949,10 +952,6 @@ function drawArena(
     const sy = (Math.random() - 0.5) * shakePower * 2;
     ctx.translate(sx, sy);
   }
-
-  // Background
-  ctx.fillStyle = '#060a18';
-  ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
 
   // Subtle tactical cyber-grid
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.07)';
