@@ -8,7 +8,9 @@ import {
 } from '@shared/arenaProtocols';
 import { unpackMsg } from '@shared/msgpack';
 import { RoomLifecycleState } from '@shared/protocol';
+import { PerspectiveStage } from '../components/PerspectiveStage';
 import { TabletopDiceButton } from '../components/TabletopDiceButton';
+import { SerpentClimb3D } from '../three/scenes/SerpentClimb3D';
 import { wsClient } from '../net/wsClient';
 import type { GameComponentProps } from './registry';
 
@@ -252,173 +254,187 @@ export function SerpentClimbView({ playerId, players, gameState, stateTimer }: G
             {Math.max(1, Math.ceil(stateTimer))}
           </div>
         ) : (
-          <div className="relative flex aspect-square h-full max-h-full w-auto max-w-full items-center justify-center">
-            <svg
-              viewBox="0 0 1000 1000"
-              className="h-full w-full rounded-2xl border-2 border-slate-700/80 bg-slate-950 shadow-[0_20px_60px_rgba(0,0,0,0.65)]"
-            >
-              {/* 100 Numbered Squares */}
-              {gridTiles.map(({ tile, col, row, bg }) => (
-                <g key={tile}>
-                  <rect
-                    x={col * 100}
-                    y={row * 100}
-                    width={100}
-                    height={100}
-                    fill={bg}
-                    stroke="#334155"
-                    strokeWidth={2}
-                  />
-                  <text
-                    x={col * 100 + 10}
-                    y={row * 100 + 26}
-                    fill={tile === 100 ? '#fde047' : tile === 1 ? '#6ee7b7' : '#94a3b8'}
-                    fontSize={tile === 100 ? 22 : 19}
-                    fontWeight="800"
-                    fontFamily="monospace"
+          <PerspectiveStage
+            className="relative h-full w-full overflow-hidden rounded-2xl"
+            render2D={() => (
+              <div className="flex h-full w-full items-center justify-center">
+                <div className="relative flex aspect-square h-full max-h-full w-auto max-w-full items-center justify-center">
+                  <svg
+                    viewBox="0 0 1000 1000"
+                    className="h-full w-full rounded-2xl border-2 border-slate-700/80 bg-slate-950 shadow-[0_20px_60px_rgba(0,0,0,0.65)]"
                   >
-                    {tile === 100 ? '100★' : tile}
-                  </text>
-                </g>
-              ))}
-
-              {/* Ladders */}
-              {sync.ladders.map((l, idx) => {
-                const geom = buildLadderGeometry(l.from, l.to);
-                return (
-                  <g key={`lad-${idx}`} opacity={0.92}>
-                    <line
-                      {...geom.railA}
-                      stroke="#fbbf24"
-                      strokeWidth={7}
-                      strokeLinecap="round"
-                    />
-                    <line
-                      {...geom.railB}
-                      stroke="#fbbf24"
-                      strokeWidth={7}
-                      strokeLinecap="round"
-                    />
-                    {geom.rungs.map((r, rIdx) => (
-                      <line
-                        key={rIdx}
-                        {...r}
-                        stroke="#fef08a"
-                        strokeWidth={5}
-                        strokeLinecap="round"
-                      />
+                    {/* 100 Numbered Squares */}
+                    {gridTiles.map(({ tile, col, row, bg }) => (
+                      <g key={tile}>
+                        <rect
+                          x={col * 100}
+                          y={row * 100}
+                          width={100}
+                          height={100}
+                          fill={bg}
+                          stroke="#334155"
+                          strokeWidth={2}
+                        />
+                        <text
+                          x={col * 100 + 10}
+                          y={row * 100 + 26}
+                          fill={tile === 100 ? '#fde047' : tile === 1 ? '#6ee7b7' : '#94a3b8'}
+                          fontSize={tile === 100 ? 22 : 19}
+                          fontWeight="800"
+                          fontFamily="monospace"
+                        >
+                          {tile === 100 ? '100★' : tile}
+                        </text>
+                      </g>
                     ))}
-                  </g>
-                );
-              })}
 
-              {/* Snakes */}
-              {sync.snakes.map((s, idx) => {
-                const path = buildSnakePath(s.from, s.to);
-                const pal = SNAKE_PALETTES[idx % SNAKE_PALETTES.length];
-                return (
-                  <g key={`snk-${idx}`} opacity={0.9}>
-                    <path
-                      d={path.d}
-                      fill="none"
-                      stroke={pal.body}
-                      strokeWidth={14}
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d={path.d}
-                      fill="none"
-                      stroke={pal.stripe}
-                      strokeWidth={5}
-                      strokeDasharray="10 14"
-                      strokeLinecap="round"
-                    />
-                    {/* Snake Head */}
-                    <circle
-                      cx={path.head[0]}
-                      cy={path.head[1]}
-                      r={14}
-                      fill={pal.body}
-                      stroke="#0f172a"
-                      strokeWidth={3}
-                    />
-                    <circle cx={path.head[0] - 4} cy={path.head[1] - 3} r={2.8} fill="#fff" />
-                    <circle cx={path.head[0] + 4} cy={path.head[1] - 3} r={2.8} fill="#fff" />
-                  </g>
-                );
-              })}
+                    {/* Ladders */}
+                    {sync.ladders.map((l, idx) => {
+                      const geom = buildLadderGeometry(l.from, l.to);
+                      return (
+                        <g key={`lad-${idx}`} opacity={0.92}>
+                          <line
+                            {...geom.railA}
+                            stroke="#fbbf24"
+                            strokeWidth={7}
+                            strokeLinecap="round"
+                          />
+                          <line
+                            {...geom.railB}
+                            stroke="#fbbf24"
+                            strokeWidth={7}
+                            strokeLinecap="round"
+                          />
+                          {geom.rungs.map((r, rIdx) => (
+                            <line
+                              key={rIdx}
+                              {...r}
+                              stroke="#fef08a"
+                              strokeWidth={5}
+                              strokeLinecap="round"
+                            />
+                          ))}
+                        </g>
+                      );
+                    })}
 
-              {/* Player Tokens */}
-              {sync.players.map((sp, idx) => {
-                const meta = players.find((p) => p.id === sp.playerId);
-                const pal = PLAYER_PALETTE[(meta?.colorIndex ?? idx) % PLAYER_PALETTE.length];
-                const isAnim = animOverride?.playerId === sp.playerId;
+                    {/* Snakes */}
+                    {sync.snakes.map((s, idx) => {
+                      const path = buildSnakePath(s.from, s.to);
+                      const pal = SNAKE_PALETTES[idx % SNAKE_PALETTES.length];
+                      return (
+                        <g key={`snk-${idx}`} opacity={0.9}>
+                          <path
+                            d={path.d}
+                            fill="none"
+                            stroke={pal.body}
+                            strokeWidth={14}
+                            strokeLinecap="round"
+                          />
+                          <path
+                            d={path.d}
+                            fill="none"
+                            stroke={pal.stripe}
+                            strokeWidth={5}
+                            strokeDasharray="10 14"
+                            strokeLinecap="round"
+                          />
+                          <circle
+                            cx={path.head[0]}
+                            cy={path.head[1]}
+                            r={14}
+                            fill={pal.body}
+                            stroke="#0f172a"
+                            strokeWidth={3}
+                          />
+                          <circle cx={path.head[0] - 4} cy={path.head[1] - 3} r={2.8} fill="#fff" />
+                          <circle cx={path.head[0] + 4} cy={path.head[1] - 3} r={2.8} fill="#fff" />
+                        </g>
+                      );
+                    })}
 
-                let [cx, cy] = isAnim
-                  ? [animOverride.x, animOverride.y]
-                  : tileToSvgCenter(sp.pos);
+                    {/* Player Tokens */}
+                    {sync.players.map((sp, idx) => {
+                      const meta = players.find((p) => p.id === sp.playerId);
+                      const pal = PLAYER_PALETTE[(meta?.colorIndex ?? idx) % PLAYER_PALETTE.length];
+                      const isAnim = animOverride?.playerId === sp.playerId;
 
-                // Small radial offset if multiple stationary tokens share a tile
-                if (!isAnim) {
-                  const sameTile = sync.players.filter((o) => o.pos === sp.pos);
-                  if (sameTile.length > 1) {
-                    const slot = sameTile.findIndex((o) => o.playerId === sp.playerId);
-                    const angle = (slot / sameTile.length) * Math.PI * 2;
-                    cx += Math.cos(angle) * 16;
-                    cy += Math.sin(angle) * 16;
-                  }
-                }
+                      let [cx, cy] = isAnim
+                        ? [animOverride.x, animOverride.y]
+                        : tileToSvgCenter(sp.pos);
 
-                const isMe = sp.playerId === playerId;
-                const isTurn = sp.playerId === sync.currentPlayerId && sync.phase !== 'round_end';
+                      if (!isAnim) {
+                        const sameTile = sync.players.filter((o) => o.pos === sp.pos);
+                        if (sameTile.length > 1) {
+                          const slot = sameTile.findIndex((o) => o.playerId === sp.playerId);
+                          const angle = (slot / sameTile.length) * Math.PI * 2;
+                          cx += Math.cos(angle) * 16;
+                          cy += Math.sin(angle) * 16;
+                        }
+                      }
 
-                return (
-                  <g
-                    key={sp.playerId}
-                    transform={`translate(${cx}, ${cy})`}
-                    style={{
-                      transition: `transform ${isAnim ? animOverride.durationMs : 220}ms cubic-bezier(0.22, 1, 0.36, 1)`,
-                    }}
-                  >
-                    {isTurn && (
-                      <circle
-                        r={29}
-                        fill="none"
-                        stroke="#ffffff"
-                        strokeWidth={4}
-                        className="animate-ping"
-                      />
-                    )}
-                    <circle r={21} cy={4} fill="rgba(0,0,0,0.5)" />
-                    <circle
-                      r={20}
-                      fill={pal.fill}
-                      stroke="#ffffff"
-                      strokeWidth={isMe ? 5 : 3}
-                    />
-                    <text
-                      y={6}
-                      textAnchor="middle"
-                      fill="#020617"
-                      fontSize={16}
-                      fontWeight="900"
-                    >
-                      {(meta?.name ?? 'P').slice(0, 2).toUpperCase()}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
+                      const isMe = sp.playerId === playerId;
+                      const isTurn = sp.playerId === sync.currentPlayerId && sync.phase !== 'round_end';
 
-            {sync.phase === 'round_end' && (
-              <div className="pointer-events-none absolute inset-x-4 top-1/2 -translate-y-1/2 rounded-2xl border border-emerald-400/60 bg-slate-950/90 px-4 py-3 text-center shadow-2xl backdrop-blur">
-                <div className="inline-flex items-center gap-1.5 text-sm font-black text-emerald-300">
-                  <Trophy className="h-4 w-4" />
-                  <span>{sync.lastEvent}</span>
+                      return (
+                        <g
+                          key={sp.playerId}
+                          transform={`translate(${cx}, ${cy})`}
+                          style={{
+                            transition: `transform ${isAnim ? animOverride.durationMs : 220}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+                          }}
+                        >
+                          {isTurn && (
+                            <circle
+                              r={29}
+                              fill="none"
+                              stroke="#ffffff"
+                              strokeWidth={4}
+                              className="animate-ping"
+                            />
+                          )}
+                          <circle r={21} cy={4} fill="rgba(0,0,0,0.5)" />
+                          <circle
+                            r={20}
+                            fill={pal.fill}
+                            stroke="#ffffff"
+                            strokeWidth={isMe ? 5 : 3}
+                          />
+                          <text
+                            y={6}
+                            textAnchor="middle"
+                            fill="#020617"
+                            fontSize={16}
+                            fontWeight="900"
+                          >
+                            {(meta?.name ?? 'P').slice(0, 2).toUpperCase()}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
                 </div>
               </div>
             )}
-          </div>
+            render3D={() => (
+              <SerpentClimb3D
+                playerId={playerId}
+                players={players}
+                sync={sync}
+                animOverride={animOverride}
+              />
+            )}
+            overlay={
+              sync.phase === 'round_end' ? (
+                <div className="pointer-events-none absolute inset-x-4 top-1/2 z-20 -translate-y-1/2 rounded-2xl border border-emerald-400/60 bg-slate-950/90 px-4 py-3 text-center shadow-2xl backdrop-blur">
+                  <div className="inline-flex items-center gap-1.5 text-sm font-black text-emerald-300">
+                    <Trophy className="h-4 w-4" />
+                    <span>{sync.lastEvent}</span>
+                  </div>
+                </div>
+              ) : null
+            }
+          />
         )}
       </div>
 

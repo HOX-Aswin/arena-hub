@@ -4,6 +4,9 @@ import { PLAYER_PALETTE } from '@shared/games';
 import { MirrorTraceSub, type MirrorTraceSyncPayload } from '@shared/arenaProtocols';
 import { packMsg, unpackMsg } from '@shared/msgpack';
 import { RoomLifecycleState } from '@shared/protocol';
+import { PerspectiveStage } from '../components/PerspectiveStage';
+import { useViewPerspective } from '../hooks/useViewPerspective';
+import { MirrorTrace3D } from '../three/scenes/MirrorTrace3D';
 import { wsClient } from '../net/wsClient';
 import type { GameComponentProps } from './registry';
 
@@ -19,6 +22,7 @@ function sampleTrackCenter(y: number): number {
 }
 
 export function MirrorTraceView({ playerId, players, gameState }: GameComponentProps) {
+  const { effectivePerspective } = useViewPerspective();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sizeRef = useRef({ w: 0, h: 0 });
@@ -97,7 +101,7 @@ export function MirrorTraceView({ playerId, players, gameState }: GameComponentP
     const ro = new ResizeObserver(resize);
     ro.observe(container);
     return () => ro.disconnect();
-  }, []);
+  }, [effectivePerspective]);
 
   useEffect(() => {
     let rafId = 0;
@@ -195,56 +199,70 @@ export function MirrorTraceView({ playerId, players, gameState }: GameComponentP
   };
 
   return (
-    <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#060913]">
-      <canvas ref={canvasRef} className="block h-full w-full" />
-
-      {/* Glitch Status / Warning Banner */}
-      {(bannerState.warning || bannerState.inverted || bannerState.mirrored) && (
-        <div
-          className={`pointer-events-none absolute left-1/2 top-2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-black uppercase tracking-wider shadow-lg ${
-            bannerState.warning
-              ? 'animate-pulse border-rose-400 bg-rose-500/25 text-rose-200'
-              : 'border-amber-400 bg-amber-500/20 text-amber-200'
-          }`}
-        >
-          <AlertTriangle className="h-3.5 w-3.5" />
-          <span>{bannerState.label || 'GLITCH ACTIVE'}</span>
+    <PerspectiveStage
+      className="relative h-full w-full overflow-hidden bg-[#060913]"
+      render2D={() => (
+        <div ref={containerRef} className="h-full w-full">
+          <canvas ref={canvasRef} className="block h-full w-full" />
         </div>
       )}
+      render3D={() => (
+        <MirrorTrace3D
+          playerId={playerId}
+          players={players}
+          netRef={netRef}
+          sampleTrackCenter={sampleTrackCenter}
+        />
+      )}
+      overlay={
+        <>
+          {(bannerState.warning || bannerState.inverted || bannerState.mirrored) && (
+            <div
+              className={`pointer-events-none absolute left-1/2 top-2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-black uppercase tracking-wider shadow-lg ${
+                bannerState.warning
+                  ? 'animate-pulse border-rose-400 bg-rose-500/25 text-rose-200'
+                  : 'border-amber-400 bg-amber-500/20 text-amber-200'
+              }`}
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span>{bannerState.label || 'GLITCH ACTIVE'}</span>
+            </div>
+          )}
 
-      {/* Full-Height Invisible Left / Right Touch Steer Zones */}
-      <div className="absolute inset-0 z-10 flex">
-        <div
-          onPointerDown={(e) => handleTouchSide(-1, e)}
-          onPointerUp={() => {
-            if (touchSideRef.current === -1) touchSideRef.current = 0;
-          }}
-          onPointerCancel={() => {
-            if (touchSideRef.current === -1) touchSideRef.current = 0;
-          }}
-          className="flex h-full w-1/2 items-end justify-start p-3"
-          style={{ touchAction: 'none' }}
-        >
-          <span className="pointer-events-none rounded-lg border border-white/10 bg-slate-900/35 px-2.5 py-1 text-[10px] font-bold uppercase text-white/45">
-            &larr; Left
-          </span>
-        </div>
-        <div
-          onPointerDown={(e) => handleTouchSide(1, e)}
-          onPointerUp={() => {
-            if (touchSideRef.current === 1) touchSideRef.current = 0;
-          }}
-          onPointerCancel={() => {
-            if (touchSideRef.current === 1) touchSideRef.current = 0;
-          }}
-          className="flex h-full w-1/2 items-end justify-end p-3"
-          style={{ touchAction: 'none' }}
-        >
-          <span className="pointer-events-none rounded-lg border border-white/10 bg-slate-900/35 px-2.5 py-1 text-[10px] font-bold uppercase text-white/45">
-            Right &rarr;
-          </span>
-        </div>
-      </div>
-    </div>
+          <div className="absolute inset-0 z-10 flex">
+            <div
+              onPointerDown={(e) => handleTouchSide(-1, e)}
+              onPointerUp={() => {
+                if (touchSideRef.current === -1) touchSideRef.current = 0;
+              }}
+              onPointerCancel={() => {
+                if (touchSideRef.current === -1) touchSideRef.current = 0;
+              }}
+              className="flex h-full w-1/2 items-end justify-start p-3"
+              style={{ touchAction: 'none' }}
+            >
+              <span className="pointer-events-none rounded-lg border border-white/10 bg-slate-900/35 px-2.5 py-1 text-[10px] font-bold uppercase text-white/45">
+                &larr; Left
+              </span>
+            </div>
+            <div
+              onPointerDown={(e) => handleTouchSide(1, e)}
+              onPointerUp={() => {
+                if (touchSideRef.current === 1) touchSideRef.current = 0;
+              }}
+              onPointerCancel={() => {
+                if (touchSideRef.current === 1) touchSideRef.current = 0;
+              }}
+              className="flex h-full w-1/2 items-end justify-end p-3"
+              style={{ touchAction: 'none' }}
+            >
+              <span className="pointer-events-none rounded-lg border border-white/10 bg-slate-900/35 px-2.5 py-1 text-[10px] font-bold uppercase text-white/45">
+                Right &rarr;
+              </span>
+            </div>
+          </div>
+        </>
+      }
+    />
   );
 }

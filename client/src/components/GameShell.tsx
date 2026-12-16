@@ -1,8 +1,9 @@
 import { useRef, type ReactNode } from 'react';
-import { Flame, LogOut, Maximize2, Minimize2, Timer } from 'lucide-react';
+import { Box, Flame, LogOut, Maximize2, Minimize2, Timer } from 'lucide-react';
 import type { GameMetadata, TournamentState } from '@shared/games';
 import { RoomLifecycleState, type RoomPlayerInfo } from '@shared/protocol';
 import type { FullscreenControls } from '../hooks/useFullscreen';
+import { useViewPerspective } from '../hooks/useViewPerspective';
 import type { ConnectionState } from '../net/wsClient';
 import { PingBadge } from './PingBadge';
 
@@ -44,6 +45,7 @@ export function GameShell({
   children,
 }: GameShellProps) {
   const triedFirstTouchFullscreen = useRef(false);
+  const { effectivePerspective, webglSupported, togglePerspective } = useViewPerspective();
 
   const handleFirstPointerDown = () => {
     if (triedFirstTouchFullscreen.current) return;
@@ -113,10 +115,30 @@ export function GameShell({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <span className="inline-flex items-center rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] font-extrabold text-cyan-200">
+        <div className="flex shrink-0 items-center gap-1">
+          <span className="inline-flex items-center rounded-full border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-cyan-200">
             #{myRank} &middot; {myScore}
           </span>
+
+          <button
+            type="button"
+            disabled={!webglSupported}
+            onClick={togglePerspective}
+            aria-label={`Switch to ${effectivePerspective === '3d' ? '2D' : '3D'} perspective`}
+            title={
+              webglSupported
+                ? `Perspective: ${effectivePerspective.toUpperCase()} (tap to toggle)`
+                : 'WebGL unavailable — locked to 2D'
+            }
+            className={`inline-flex h-6 items-center gap-0.5 rounded-full border px-1.5 font-mono text-[10px] font-black transition ${
+              effectivePerspective === '3d'
+                ? 'border-amber-400/60 bg-amber-400/20 text-amber-200 hover:bg-amber-400/30'
+                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-400/50 hover:text-white'
+            } disabled:cursor-not-allowed disabled:opacity-45`}
+          >
+            <Box className="h-2.5 w-2.5" />
+            <span>{effectivePerspective.toUpperCase()}</span>
+          </button>
 
           <PingBadge connectionState={connectionState} pingMs={pingMs} compact />
 

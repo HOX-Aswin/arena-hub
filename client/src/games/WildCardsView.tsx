@@ -9,6 +9,7 @@ import {
 } from '@shared/arenaProtocols';
 import { packMsg, unpackMsg } from '@shared/msgpack';
 import { RoomLifecycleState } from '@shared/protocol';
+import { useViewPerspective } from '../hooks/useViewPerspective';
 import { wsClient } from '../net/wsClient';
 import type { GameComponentProps } from './registry';
 
@@ -140,6 +141,8 @@ function WildCardFace({
 }
 
 export function WildCardsView({ playerId, players, gameState, stateTimer }: GameComponentProps) {
+  const { effectivePerspective } = useViewPerspective();
+  const is3D = effectivePerspective === '3d';
   const [hand, setHand] = useState<WildCardItem[]>([]);
   const [playableIds, setPlayableIds] = useState<number[]>([]);
   const [pendingWildCardId, setPendingWildCardId] = useState<number | null>(null);
@@ -307,7 +310,14 @@ export function WildCardsView({ playerId, players, gameState, stateTimer }: Game
               <span className="font-mono text-amber-300">{Math.max(0, Math.ceil(stateTimer))}s</span>
             </div>
 
-            <div className="flex items-center justify-center gap-5 sm:gap-8">
+            <div
+              className="flex items-center justify-center gap-5 transition-transform duration-300 sm:gap-8"
+              style={
+                is3D
+                  ? { transform: 'perspective(900px) rotateX(14deg)' }
+                  : undefined
+              }
+            >
               {/* Draw Pile */}
               <button
                 type="button"
@@ -413,11 +423,16 @@ export function WildCardsView({ playerId, players, gameState, stateTimer }: Game
           <div className="flex items-end">
             {hand.map((card, idx) => {
               const isPlayable = isMyTurn && playableSet.has(card.id);
+              const mid = (hand.length - 1) / 2;
+              const fanDeg = is3D ? (idx - mid) * 2.4 : 0;
               return (
                 <div
                   key={card.id}
                   className={idx === 0 ? '' : hand.length > 7 ? '-ml-4 sm:-ml-3' : '-ml-2 sm:-ml-1.5'}
-                  style={{ zIndex: isPlayable ? 30 + idx : idx }}
+                  style={{
+                    zIndex: isPlayable ? 30 + idx : idx,
+                    transform: is3D ? `rotate(${fanDeg}deg)` : undefined,
+                  }}
                 >
                   <WildCardFace
                     card={card}

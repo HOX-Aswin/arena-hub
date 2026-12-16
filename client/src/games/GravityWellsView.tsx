@@ -4,6 +4,9 @@ import { GravityWellsSub, type GravitySyncPayload } from '@shared/arenaProtocols
 import { packMsg, unpackMsg } from '@shared/msgpack';
 import { RoomLifecycleState } from '@shared/protocol';
 import { ArenaTouchControls, type TouchVectorState } from '../components/ArenaTouchControls';
+import { PerspectiveStage } from '../components/PerspectiveStage';
+import { useViewPerspective } from '../hooks/useViewPerspective';
+import { GravityWells3D, type GravityRenderPlayer } from '../three/scenes/GravityWells3D';
 import { wsClient } from '../net/wsClient';
 import type { GameComponentProps } from './registry';
 
@@ -43,6 +46,7 @@ const THRUST_ACCEL = 880;
 const INTERP_DELAY_MS = 80;
 
 export function GravityWellsView({ playerId, players, gameState }: GameComponentProps) {
+  const { effectivePerspective } = useViewPerspective();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasSizeRef = useRef<{ w: number; h: number; dpr: number }>({ w: 0, h: 0, dpr: 1 });
@@ -71,6 +75,7 @@ export function GravityWellsView({ playerId, players, gameState }: GameComponent
     init: false,
   });
   const burstsRef = useRef<BurstEffect[]>([]);
+  const burstSignalRef = useRef(0);
 
   const stepBody = useCallback((b: { x: number; y: number; vx: number; vy: number }, ix: number, iy: number, dt: number) => {
     let ax = ix * THRUST_ACCEL;
@@ -184,6 +189,7 @@ export function GravityWellsView({ playerId, players, gameState }: GameComponent
           const ev = unpackMsg<{ kind?: 'tag' | 'boom'; targetId?: number }>(msg.payload);
           const target = ev?.targetId ? persistentNetRef.current.get(ev.targetId) : undefined;
           if (target) {
+            burstSignalRef.current += 1;
             burstsRef.current.push({
               x: target.x,
               y: target.y,
@@ -228,7 +234,56 @@ export function GravityWellsView({ playerId, players, gameState }: GameComponent
     const ro = new ResizeObserver(updateSize);
     ro.observe(container);
     return () => ro.disconnect();
-  }, []);
+  }, [effectivePerspective]);
+
+  const getInterpolatedPlayers = useCallback(
+    (now: number): GravityRenderPlayer[] => {
+      const renderTs = now - INTERP_DELAY_MS;
+      const snaps = snapshotsRef.current;
+      let s0 = snaps[0];
+      let s1 = snaps[snaps.length - 1];
+      for (let i = 0; i < snaps.length - 1; i++) {
+        if (snaps[i].timeMs <= renderTs && snaps[i + 1].timeMs >= renderTs) {
+          s0 = snaps[i];
+          s1 = snaps[i + 1];
+          break;
+        }
+      }
+      const span = s0 && s1 ? s1.timeMs - s0.timeMs : 0;
+      const alpha = span > 1 ? Math.max(0, Math.min(1, (renderTs - s0.timeMs) / span)) : 1;
+
+      const out: GravityRenderPlayer[] = [];
+      for (const meta of playersMetaRef.current) {
+        const isSelf = meta.id === playerId;
+        if (isSelf && localPredRef.current.init) {
+          out.push({
+            id: meta.id,
+            x: localPredRef.current.x,
+            y: localPredRef.current.y,
+            vx: localPredRef.current.vx,
+            vy: localPredRef.current.vy,
+            alive: localPredRef.current.alive,
+            overcharged: meta.id === overchargedIdRef.current,
+          });
+        } else if (s1) {
+          const p1 = s1.players.get(meta.id);
+          const p0 = s0?.players.get(meta.id);
+          if (!p1) continue;
+          out.push({
+            id: meta.id,
+            x: p0 ? p0.x + (p1.x - p0.x) * alpha : p1.x,
+            y: p0 ? p0.y + (p1.y - p0.y) * alpha : p1.y,
+            vx: p1.vx,
+            vy: p1.vy,
+            alive: p1.alive,
+            overcharged: meta.id === overchargedIdRef.current,
+          });
+        }
+      }
+      return out;
+    },
+    [playerId]
+  );
 
   useEffect(() => {
     let rafId = 0;
@@ -403,9 +458,25 @@ export function GravityWellsView({ playerId, players, gameState }: GameComponent
   }, [playerId, stepBody]);
 
   return (
-    <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#060a14]">
-      <canvas ref={canvasRef} className="block h-full w-full" />
-      <ArenaTouchControls onChange={(s) => { touchRef.current = s; }} />
-    </div>
+    <PerspectiveStage
+      className="relative h-full w-full overflow-hidden bg-[#060a14]"
+      render2D={() => (
+        <div ref={containerRef} className="h-full w-full">
+          <canvas ref={canvasRef} className="block h-full w-full" />
+        </div>
+      )}
+      render3D={() => (
+        <GravityWells3D
+          playerId={playerId}
+          players={players}
+          wellsRef={wellsRef}
+          overchargedIdRef={overchargedIdRef}
+          bombTimerRef={bombTimerRef}
+          getPlayers={getInterpolatedPlayers}
+          burstSignalRef={burstSignalRef}
+        />
+      )}
+      overlay={<ArenaTouchControls onChange={(s) => { touchRef.current = s; }} />}
+    />
   );
 }

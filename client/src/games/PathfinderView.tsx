@@ -4,6 +4,9 @@ import { PathfinderSub, type PathfinderSyncPayload } from '@shared/arenaProtocol
 import { packMsg, unpackMsg } from '@shared/msgpack';
 import { RoomLifecycleState } from '@shared/protocol';
 import { ArenaTouchControls, type TouchVectorState } from '../components/ArenaTouchControls';
+import { PerspectiveStage } from '../components/PerspectiveStage';
+import { useViewPerspective } from '../hooks/useViewPerspective';
+import { Pathfinder3D } from '../three/scenes/Pathfinder3D';
 import { wsClient } from '../net/wsClient';
 import type { GameComponentProps } from './registry';
 
@@ -19,6 +22,7 @@ const CELL_SIZE = 48;
 const FLASHLIGHT_R = CELL_SIZE * 3.1;
 
 export function PathfinderView({ playerId, players, gameState }: GameComponentProps) {
+  const { effectivePerspective } = useViewPerspective();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sizeRef = useRef({ w: 0, h: 0 });
@@ -93,7 +97,7 @@ export function PathfinderView({ playerId, players, gameState }: GameComponentPr
     const ro = new ResizeObserver(resize);
     ro.observe(container);
     return () => ro.disconnect();
-  }, []);
+  }, [effectivePerspective]);
 
   useEffect(() => {
     let rafId = 0;
@@ -255,14 +259,30 @@ export function PathfinderView({ playerId, players, gameState }: GameComponentPr
   }, [playerId]);
 
   return (
-    <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#03060c]">
-      <canvas ref={canvasRef} className="block h-full w-full" />
-      <ArenaTouchControls
-        actionLabel="SPRINT"
-        onChange={(s) => {
-          touchRef.current = s;
-        }}
-      />
-    </div>
+    <PerspectiveStage
+      className="relative h-full w-full overflow-hidden bg-[#03060c]"
+      render2D={() => (
+        <div ref={containerRef} className="h-full w-full">
+          <canvas ref={canvasRef} className="block h-full w-full" />
+        </div>
+      )}
+      render3D={() => (
+        <Pathfinder3D
+          playerId={playerId}
+          players={players}
+          cellSize={CELL_SIZE}
+          mazeRef={mazeRef}
+          netPlayersRef={netPlayersRef}
+        />
+      )}
+      overlay={
+        <ArenaTouchControls
+          actionLabel="SPRINT"
+          onChange={(s) => {
+            touchRef.current = s;
+          }}
+        />
+      }
+    />
   );
 }

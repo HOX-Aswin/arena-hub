@@ -4,6 +4,9 @@ import { TileCollapseSub, type TileCollapseSyncPayload } from '@shared/arenaProt
 import { packMsg, unpackMsg } from '@shared/msgpack';
 import { RoomLifecycleState } from '@shared/protocol';
 import { ArenaTouchControls, type TouchVectorState } from '../components/ArenaTouchControls';
+import { PerspectiveStage } from '../components/PerspectiveStage';
+import { useViewPerspective } from '../hooks/useViewPerspective';
+import { TileCollapse3D } from '../three/scenes/TileCollapse3D';
 import { wsClient } from '../net/wsClient';
 import type { GameComponentProps } from './registry';
 
@@ -29,6 +32,7 @@ for (let r = -HEX_RADIUS_BOARD; r <= HEX_RADIUS_BOARD; r++) {
 }
 
 export function TileCollapseView({ playerId, players, gameState }: GameComponentProps) {
+  const { effectivePerspective } = useViewPerspective();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sizeRef = useRef({ w: 0, h: 0 });
@@ -109,7 +113,7 @@ export function TileCollapseView({ playerId, players, gameState }: GameComponent
     const ro = new ResizeObserver(resize);
     ro.observe(container);
     return () => ro.disconnect();
-  }, []);
+  }, [effectivePerspective]);
 
   useEffect(() => {
     let rafId = 0;
@@ -214,16 +218,32 @@ export function TileCollapseView({ playerId, players, gameState }: GameComponent
   }, [playerId]);
 
   return (
-    <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#070b14]">
-      <canvas ref={canvasRef} className="block h-full w-full" />
-      <ArenaTouchControls
-        actionLabel="DASH"
-        actionCooldownRatio={dashRatio}
-        onChange={(s) => {
-          if (s.actionPressed && !touchRef.current.actionPressed) dashQueuedRef.current = true;
-          touchRef.current = s;
-        }}
-      />
-    </div>
+    <PerspectiveStage
+      className="relative h-full w-full overflow-hidden bg-[#070b14]"
+      render2D={() => (
+        <div ref={containerRef} className="h-full w-full">
+          <canvas ref={canvasRef} className="block h-full w-full" />
+        </div>
+      )}
+      render3D={() => (
+        <TileCollapse3D
+          playerId={playerId}
+          players={players}
+          boardGeom={BOARD_GEOM}
+          tileStatesRef={tileStatesRef}
+          netPlayersRef={netPlayersRef}
+        />
+      )}
+      overlay={
+        <ArenaTouchControls
+          actionLabel="DASH"
+          actionCooldownRatio={dashRatio}
+          onChange={(s) => {
+            if (s.actionPressed && !touchRef.current.actionPressed) dashQueuedRef.current = true;
+            touchRef.current = s;
+          }}
+        />
+      }
+    />
   );
 }

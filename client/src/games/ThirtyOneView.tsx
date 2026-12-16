@@ -9,6 +9,7 @@ import {
 } from '@shared/arenaProtocols';
 import { packMsg, unpackMsg } from '@shared/msgpack';
 import { RoomLifecycleState } from '@shared/protocol';
+import { useViewPerspective } from '../hooks/useViewPerspective';
 import { wsClient } from '../net/wsClient';
 import type { GameComponentProps } from './registry';
 
@@ -86,6 +87,8 @@ function PlayingCardFace({
 }
 
 export function ThirtyOneView({ playerId, players, gameState, stateTimer }: GameComponentProps) {
+  const { effectivePerspective } = useViewPerspective();
+  const is3D = effectivePerspective === '3d';
   const [hand, setHand] = useState<PlayingCardItem[]>([]);
   const [handValue, setHandValue] = useState<number>(0);
   const [justDrewId, setJustDrewId] = useState<number | null>(null);
@@ -268,7 +271,14 @@ export function ThirtyOneView({ playerId, players, gameState, stateTimer }: Game
               )}
             </div>
 
-            <div className="flex items-center justify-center gap-5 sm:gap-8">
+            <div
+              className="flex items-center justify-center gap-5 transition-transform duration-300 sm:gap-8"
+              style={
+                is3D
+                  ? { transform: 'perspective(900px) rotateX(14deg)' }
+                  : undefined
+              }
+            >
               {/* Deck Draw Pile */}
               <button
                 type="button"
@@ -355,11 +365,16 @@ export function ThirtyOneView({ playerId, players, gameState, stateTimer }: Game
               const blockedDiscard =
                 canDiscard && tookFromDiscardId === card.id && hand.length > 1;
               const tappable = canDiscard && !blockedDiscard;
+              const mid = (hand.length - 1) / 2;
+              const fanDeg = is3D ? (idx - mid) * 3.2 : 0;
               return (
                 <div
                   key={card.id}
                   className={idx === 0 ? '' : '-ml-2 sm:-ml-1'}
-                  style={{ zIndex: tappable ? 20 + idx : idx }}
+                  style={{
+                    zIndex: tappable ? 20 + idx : idx,
+                    transform: is3D ? `rotate(${fanDeg}deg)` : undefined,
+                  }}
                 >
                   <PlayingCardFace
                     card={card}

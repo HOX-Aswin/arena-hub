@@ -4,6 +4,9 @@ import { RicochetDuelSub, type RicochetSyncPayload } from '@shared/arenaProtocol
 import { packMsg, unpackMsg } from '@shared/msgpack';
 import { RoomLifecycleState } from '@shared/protocol';
 import { ArenaTouchControls, type TouchVectorState } from '../components/ArenaTouchControls';
+import { PerspectiveStage } from '../components/PerspectiveStage';
+import { useViewPerspective } from '../hooks/useViewPerspective';
+import { RicochetDuel3D } from '../three/scenes/RicochetDuel3D';
 import { wsClient } from '../net/wsClient';
 import type { GameComponentProps } from './registry';
 
@@ -18,6 +21,7 @@ const WALLS = [
 ];
 
 export function RicochetDuelView({ playerId, players, gameState }: GameComponentProps) {
+  const { effectivePerspective } = useViewPerspective();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sizeRef = useRef({ w: 0, h: 0 });
@@ -93,7 +97,7 @@ export function RicochetDuelView({ playerId, players, gameState }: GameComponent
     const ro = new ResizeObserver(resize);
     ro.observe(container);
     return () => ro.disconnect();
-  }, []);
+  }, [effectivePerspective]);
 
   const handleMouseMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.pointerType !== 'mouse') return;
@@ -251,27 +255,54 @@ export function RicochetDuelView({ playerId, players, gameState }: GameComponent
     return () => cancelAnimationFrame(rafId);
   }, [playerId]);
 
+  const handleWorldAim = (wx: number, wy: number, fire: boolean) => {
+    const me = netRef.current.players.find((p) => p[0] === playerId);
+    if (me) {
+      aimAngleRef.current = Math.atan2(wy - me[2] / 10, wx - me[1] / 10);
+    }
+    if (fire) fireQueuedRef.current = true;
+  };
+
   return (
-    <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#060a14]">
-      <canvas
-        ref={canvasRef}
-        onPointerMove={handleMouseMove}
-        onPointerDown={(e) => {
-          if (e.pointerType === 'mouse') {
-            handleMouseMove(e);
-            fireQueuedRef.current = true;
-          }
-        }}
-        className="block h-full w-full"
-      />
-      <ArenaTouchControls
-        actionLabel="FIRE"
-        actionCooldownRatio={reloadRatio}
-        onChange={(s) => {
-          if (s.actionPressed && !touchRef.current.actionPressed) fireQueuedRef.current = true;
-          touchRef.current = s;
-        }}
-      />
-    </div>
+    <PerspectiveStage
+      className="relative h-full w-full overflow-hidden bg-[#060a14]"
+      render2D={() => (
+        <div ref={containerRef} className="h-full w-full">
+          <canvas
+            ref={canvasRef}
+            onPointerMove={handleMouseMove}
+            onPointerDown={(e) => {
+              if (e.pointerType === 'mouse') {
+                handleMouseMove(e);
+                fireQueuedRef.current = true;
+              }
+            }}
+            className="block h-full w-full"
+          />
+        </div>
+      )}
+      render3D={() => (
+        <RicochetDuel3D
+          playerId={playerId}
+          players={players}
+          arenaW={ARENA_W}
+          arenaH={ARENA_H}
+          walls={WALLS}
+          netRef={netRef}
+          aimAngleRef={aimAngleRef}
+          onMouseAim={handleWorldAim}
+        />
+      )}
+      overlay={
+        <ArenaTouchControls
+          actionLabel="FIRE"
+          actionCooldownRatio={reloadRatio}
+          onChange={(s) => {
+            if (s.actionPressed && !touchRef.current.actionPressed) fireQueuedRef.current = true;
+            touchRef.current = s;
+          }}
+        />
+      }
+    />
   );
 }

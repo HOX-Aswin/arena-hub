@@ -3,7 +3,9 @@ import { Trophy } from 'lucide-react';
 import { LudoArenaSub, type LudoSyncPayload } from '@shared/arenaProtocols';
 import { packMsg, unpackMsg } from '@shared/msgpack';
 import { RoomLifecycleState } from '@shared/protocol';
+import { PerspectiveStage } from '../components/PerspectiveStage';
 import { TabletopDiceButton } from '../components/TabletopDiceButton';
+import { LudoArena3D } from '../three/scenes/LudoArena3D';
 import { wsClient } from '../net/wsClient';
 import type { GameComponentProps } from './registry';
 
@@ -226,225 +228,242 @@ export function LudoArenaView({ playerId, players, gameState, stateTimer }: Game
             {Math.max(1, Math.ceil(stateTimer))}
           </div>
         ) : (
-          <div className="relative flex aspect-square h-full max-h-full w-auto max-w-full items-center justify-center">
-            <svg
-              viewBox="0 0 1500 1500"
-              className="h-full w-full rounded-2xl border-2 border-slate-700/80 bg-slate-950 shadow-[0_20px_60px_rgba(0,0,0,0.65)]"
-            >
-              {/* 52 Main Track Squares */}
-              {MAIN_TRACK.map(([col, row], idx) => {
-                const startSeat = SEAT_START_OFFSETS.indexOf(idx as 0 | 13 | 26 | 39);
-                const isStart = startSeat !== -1;
-                const isStar = STAR_SQUARES.has(idx);
-                const fill = isStart
-                  ? SEAT_COLORS[startSeat].fill
-                  : SAFE_SQUARES.has(idx)
-                  ? '#1e293b'
-                  : '#f8fafc';
-                return (
-                  <g key={`track-${idx}`}>
-                    <rect
-                      x={col * 100}
-                      y={row * 100}
-                      width={100}
-                      height={100}
-                      fill={fill}
-                      stroke="#334155"
-                      strokeWidth={3}
-                    />
-                    {(isStar || isStart) && (
-                      <polygon
-                        points="50,18 59,39 82,41 64,56 70,79 50,66 30,79 36,56 18,41 41,39"
-                        transform={`translate(${col * 100}, ${row * 100})`}
-                        fill={isStart ? 'rgba(255,255,255,0.85)' : '#94a3b8'}
-                      />
-                    )}
-                  </g>
-                );
-              })}
-
-              {/* 4 Colored 5-tile Home Columns */}
-              {HOME_COLUMNS.map((cells, seatIdx) =>
-                cells.map(([col, row], stepIdx) => (
-                  <rect
-                    key={`hc-${seatIdx}-${stepIdx}`}
-                    x={col * 100}
-                    y={row * 100}
-                    width={100}
-                    height={100}
-                    fill={SEAT_COLORS[seatIdx].fill}
-                    fillOpacity={0.85}
-                    stroke="#1e293b"
-                    strokeWidth={3}
-                  />
-                ))
-              )}
-
-              {/* Center 3x3 Home Goal Triangles */}
-              <polygon points="600,600 750,750 600,900" fill={SEAT_COLORS[0].fill} stroke="#0f172a" strokeWidth={4} />
-              <polygon points="600,600 900,600 750,750" fill={SEAT_COLORS[1].fill} stroke="#0f172a" strokeWidth={4} />
-              <polygon points="900,600 900,900 750,750" fill={SEAT_COLORS[2].fill} stroke="#0f172a" strokeWidth={4} />
-              <polygon points="600,900 750,750 900,900" fill={SEAT_COLORS[3].fill} stroke="#0f172a" strokeWidth={4} />
-              <circle cx={750} cy={750} r={46} fill="#0f172a" stroke="#f8fafc" strokeWidth={4} />
-              <text
-                x={750}
-                y={762}
-                textAnchor="middle"
-                fill="#fbbf24"
-                fontSize={36}
-                fontWeight="900"
-              >
-                ★
-              </text>
-
-              {/* 4 Corner Yards */}
-              {YARD_BASES.map(([bx, by], seatIdx) => {
-                const col = SEAT_COLORS[seatIdx];
-                const seatInfo = seatPlayerMap.get(seatIdx);
-                const isTurn = seatInfo?.playerId === sync.currentPlayerId && sync.phase !== 'round_end';
-                return (
-                  <g key={`yard-${seatIdx}`}>
-                    <rect
-                      x={bx}
-                      y={by}
-                      width={600}
-                      height={600}
-                      fill={col.fill}
-                      stroke={isTurn ? '#ffffff' : '#0f172a'}
-                      strokeWidth={isTurn ? 12 : 4}
-                    />
-                    <rect
-                      x={bx + 85}
-                      y={by + 85}
-                      width={430}
-                      height={430}
-                      rx={44}
-                      fill="#0f172a"
-                      fillOpacity={0.92}
-                      stroke={col.light}
-                      strokeOpacity={0.45}
-                      strokeWidth={4}
-                    />
-                    {YARD_SLOTS.slice(0, sync.tokensPerPlayer).map(([sx, sy], slotIdx) => (
-                      <circle
-                        key={`slot-${seatIdx}-${slotIdx}`}
-                        cx={bx + sx}
-                        cy={by + sy}
-                        r={54}
-                        fill="#1e293b"
-                        stroke={col.fill}
-                        strokeWidth={5}
-                      />
-                    ))}
-                  </g>
-                );
-              })}
-
-              {/* Tokens */}
-              {renderedTokens.map((t) => {
-                const col = SEAT_COLORS[t.seat] ?? SEAT_COLORS[0];
-                const isMine = t.playerId === playerId;
-                const isMovable = canMove && isMine && sync.movableTokens.includes(t.tokenIdx);
-
-                return (
-                  <g
-                    key={`tok-${t.playerId}-${t.tokenIdx}`}
-                    transform={`translate(${t.cx}, ${t.cy})`}
-                    onPointerDown={(e) => {
-                      if (!isMovable) return;
-                      e.preventDefault();
-                      handleMoveToken(t.tokenIdx);
-                    }}
-                    style={{
-                      cursor: isMovable ? 'pointer' : 'default',
-                      transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-                    }}
+          <PerspectiveStage
+            className="relative h-full w-full overflow-hidden rounded-2xl"
+            render2D={() => (
+              <div className="flex h-full w-full items-center justify-center">
+                <div className="relative flex aspect-square h-full max-h-full w-auto max-w-full items-center justify-center">
+                  <svg
+                    viewBox="0 0 1500 1500"
+                    className="h-full w-full rounded-2xl border-2 border-slate-700/80 bg-slate-950 shadow-[0_20px_60px_rgba(0,0,0,0.65)]"
                   >
-                    {isMovable && (
-                      <>
-                        <circle r={54} fill="transparent" />
-                        <circle
-                          r={44}
-                          fill="none"
-                          stroke="#ffffff"
-                          strokeWidth={7}
-                          className="animate-ping"
+                    {/* 52 Main Track Squares */}
+                    {MAIN_TRACK.map(([col, row], idx) => {
+                      const startSeat = SEAT_START_OFFSETS.indexOf(idx as 0 | 13 | 26 | 39);
+                      const isStart = startSeat !== -1;
+                      const isStar = STAR_SQUARES.has(idx);
+                      const fill = isStart
+                        ? SEAT_COLORS[startSeat].fill
+                        : SAFE_SQUARES.has(idx)
+                        ? '#1e293b'
+                        : '#f8fafc';
+                      return (
+                        <g key={`track-${idx}`}>
+                          <rect
+                            x={col * 100}
+                            y={row * 100}
+                            width={100}
+                            height={100}
+                            fill={fill}
+                            stroke="#334155"
+                            strokeWidth={3}
+                          />
+                          {(isStar || isStart) && (
+                            <polygon
+                              points="50,18 59,39 82,41 64,56 70,79 50,66 30,79 36,56 18,41 41,39"
+                              transform={`translate(${col * 100}, ${row * 100})`}
+                              fill={isStart ? 'rgba(255,255,255,0.85)' : '#94a3b8'}
+                            />
+                          )}
+                        </g>
+                      );
+                    })}
+
+                    {/* 4 Colored 5-tile Home Columns */}
+                    {HOME_COLUMNS.map((cells, seatIdx) =>
+                      cells.map(([col, row], stepIdx) => (
+                        <rect
+                          key={`hc-${seatIdx}-${stepIdx}`}
+                          x={col * 100}
+                          y={row * 100}
+                          width={100}
+                          height={100}
+                          fill={SEAT_COLORS[seatIdx].fill}
+                          fillOpacity={0.85}
+                          stroke="#1e293b"
+                          strokeWidth={3}
                         />
-                        <circle
-                          r={40}
-                          fill={col.glow}
-                          stroke="#ffffff"
-                          strokeWidth={5}
-                        />
-                      </>
+                      ))
                     )}
-                    <circle
-                      r={30}
-                      cy={5}
-                      fill="rgba(0,0,0,0.45)"
-                    />
-                    <circle
-                      r={30}
-                      fill={col.fill}
-                      stroke="#ffffff"
-                      strokeWidth={isMine ? 6 : 4}
-                    />
-                    <circle
-                      r={14}
-                      fill={col.light}
-                      fillOpacity={0.9}
-                    />
-                  </g>
-                );
-              })}
-            </svg>
 
-            {/* Compact Corner Player Avatars */}
-            {[
-              { seat: 0, pos: 'top-1.5 left-1.5' },
-              { seat: 1, pos: 'top-1.5 right-1.5' },
-              { seat: 2, pos: 'bottom-1.5 right-1.5' },
-              { seat: 3, pos: 'bottom-1.5 left-1.5' },
-            ].map(({ seat, pos }) => {
-              const info = seatPlayerMap.get(seat);
-              if (!info) return null;
-              const isActive = info.playerId === sync.currentPlayerId && sync.phase !== 'round_end';
-              const isSelf = info.playerId === playerId;
-              const col = SEAT_COLORS[seat];
-              return (
-                <div
-                  key={`corner-${seat}`}
-                  className={`pointer-events-none absolute ${pos} flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold shadow-lg backdrop-blur ${
-                    isActive
-                      ? 'border-white bg-slate-950/95 text-white ring-2 ring-amber-400/70'
-                      : 'border-slate-700/80 bg-slate-950/85 text-slate-300'
-                  }`}
-                >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: col.fill }}
-                  />
-                  <span className="max-w-[64px] truncate">
-                    {info.name}
-                    {isSelf ? '★' : ''}
-                  </span>
-                  <span className="font-mono text-amber-300">
-                    {info.finished}/{sync.tokensPerPlayer}
-                  </span>
-                </div>
-              );
-            })}
+                    {/* Center 3x3 Home Goal Triangles */}
+                    <polygon points="600,600 750,750 600,900" fill={SEAT_COLORS[0].fill} stroke="#0f172a" strokeWidth={4} />
+                    <polygon points="600,600 900,600 750,750" fill={SEAT_COLORS[1].fill} stroke="#0f172a" strokeWidth={4} />
+                    <polygon points="900,600 900,900 750,750" fill={SEAT_COLORS[2].fill} stroke="#0f172a" strokeWidth={4} />
+                    <polygon points="600,900 750,750 900,900" fill={SEAT_COLORS[3].fill} stroke="#0f172a" strokeWidth={4} />
+                    <circle cx={750} cy={750} r={46} fill="#0f172a" stroke="#f8fafc" strokeWidth={4} />
+                    <text
+                      x={750}
+                      y={762}
+                      textAnchor="middle"
+                      fill="#fbbf24"
+                      fontSize={36}
+                      fontWeight="900"
+                    >
+                      ★
+                    </text>
 
-            {/* Round Winner Banner */}
-            {sync.phase === 'round_end' && (
-              <div className="pointer-events-none absolute inset-x-4 top-1/2 -translate-y-1/2 rounded-2xl border border-amber-400/60 bg-slate-950/90 px-4 py-3 text-center shadow-2xl backdrop-blur">
-                <div className="inline-flex items-center gap-1.5 text-sm font-black text-amber-300">
-                  <Trophy className="h-4 w-4" />
-                  <span>{sync.lastEvent}</span>
+                    {/* 4 Corner Yards */}
+                    {YARD_BASES.map(([bx, by], seatIdx) => {
+                      const col = SEAT_COLORS[seatIdx];
+                      const seatInfo = seatPlayerMap.get(seatIdx);
+                      const isTurn = seatInfo?.playerId === sync.currentPlayerId && sync.phase !== 'round_end';
+                      return (
+                        <g key={`yard-${seatIdx}`}>
+                          <rect
+                            x={bx}
+                            y={by}
+                            width={600}
+                            height={600}
+                            fill={col.fill}
+                            stroke={isTurn ? '#ffffff' : '#0f172a'}
+                            strokeWidth={isTurn ? 12 : 4}
+                          />
+                          <rect
+                            x={bx + 85}
+                            y={by + 85}
+                            width={430}
+                            height={430}
+                            rx={44}
+                            fill="#0f172a"
+                            fillOpacity={0.92}
+                            stroke={col.light}
+                            strokeOpacity={0.45}
+                            strokeWidth={4}
+                          />
+                          {YARD_SLOTS.slice(0, sync.tokensPerPlayer).map(([sx, sy], slotIdx) => (
+                            <circle
+                              key={`slot-${seatIdx}-${slotIdx}`}
+                              cx={bx + sx}
+                              cy={by + sy}
+                              r={54}
+                              fill="#1e293b"
+                              stroke={col.fill}
+                              strokeWidth={5}
+                            />
+                          ))}
+                        </g>
+                      );
+                    })}
+
+                    {/* Tokens */}
+                    {renderedTokens.map((t) => {
+                      const col = SEAT_COLORS[t.seat] ?? SEAT_COLORS[0];
+                      const isMine = t.playerId === playerId;
+                      const isMovable = canMove && isMine && sync.movableTokens.includes(t.tokenIdx);
+
+                      return (
+                        <g
+                          key={`tok-${t.playerId}-${t.tokenIdx}`}
+                          transform={`translate(${t.cx}, ${t.cy})`}
+                          onPointerDown={(e) => {
+                            if (!isMovable) return;
+                            e.preventDefault();
+                            handleMoveToken(t.tokenIdx);
+                          }}
+                          style={{
+                            cursor: isMovable ? 'pointer' : 'default',
+                            transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                          }}
+                        >
+                          {isMovable && (
+                            <>
+                              <circle r={54} fill="transparent" />
+                              <circle
+                                r={44}
+                                fill="none"
+                                stroke="#ffffff"
+                                strokeWidth={7}
+                                className="animate-ping"
+                              />
+                              <circle
+                                r={40}
+                                fill={col.glow}
+                                stroke="#ffffff"
+                                strokeWidth={5}
+                              />
+                            </>
+                          )}
+                          <circle
+                            r={30}
+                            cy={5}
+                            fill="rgba(0,0,0,0.45)"
+                          />
+                          <circle
+                            r={30}
+                            fill={col.fill}
+                            stroke="#ffffff"
+                            strokeWidth={isMine ? 6 : 4}
+                          />
+                          <circle
+                            r={14}
+                            fill={col.light}
+                            fillOpacity={0.9}
+                          />
+                        </g>
+                      );
+                    })}
+                  </svg>
                 </div>
               </div>
             )}
-          </div>
+            render3D={() => (
+              <LudoArena3D
+                playerId={playerId}
+                players={players}
+                sync={sync}
+                canMove={canMove}
+                onMoveToken={handleMoveToken}
+              />
+            )}
+            overlay={
+              <>
+                {[
+                  { seat: 0, pos: 'top-1.5 left-1.5' },
+                  { seat: 1, pos: 'top-1.5 right-1.5' },
+                  { seat: 2, pos: 'bottom-1.5 right-1.5' },
+                  { seat: 3, pos: 'bottom-1.5 left-1.5' },
+                ].map(({ seat, pos }) => {
+                  const info = seatPlayerMap.get(seat);
+                  if (!info) return null;
+                  const isActive = info.playerId === sync.currentPlayerId && sync.phase !== 'round_end';
+                  const isSelf = info.playerId === playerId;
+                  const col = SEAT_COLORS[seat];
+                  return (
+                    <div
+                      key={`corner-${seat}`}
+                      className={`pointer-events-none absolute ${pos} z-10 flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold shadow-lg backdrop-blur ${
+                        isActive
+                          ? 'border-white bg-slate-950/95 text-white ring-2 ring-amber-400/70'
+                          : 'border-slate-700/80 bg-slate-950/85 text-slate-300'
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: col.fill }}
+                      />
+                      <span className="max-w-[64px] truncate">
+                        {info.name}
+                        {isSelf ? '★' : ''}
+                      </span>
+                      <span className="font-mono text-amber-300">
+                        {info.finished}/{sync.tokensPerPlayer}
+                      </span>
+                    </div>
+                  );
+                })}
+
+                {sync.phase === 'round_end' && (
+                  <div className="pointer-events-none absolute inset-x-4 top-1/2 z-20 -translate-y-1/2 rounded-2xl border border-amber-400/60 bg-slate-950/90 px-4 py-3 text-center shadow-2xl backdrop-blur">
+                    <div className="inline-flex items-center gap-1.5 text-sm font-black text-amber-300">
+                      <Trophy className="h-4 w-4" />
+                      <span>{sync.lastEvent}</span>
+                    </div>
+                  </div>
+                )}
+              </>
+            }
+          />
         )}
       </div>
 
