@@ -5,12 +5,16 @@ import type { FullscreenControls } from '../hooks/useFullscreen';
 import { BidAndBluffView } from './BidAndBluffView';
 import { ColorFloodView } from './ColorFloodView';
 import { GravityWellsView } from './GravityWellsView';
+import { LudoArenaView } from './LudoArenaView';
 import { MirrorTraceView } from './MirrorTraceView';
 import { PathfinderView } from './PathfinderView';
 import { RicochetDuelView } from './RicochetDuelView';
+import { SerpentClimbView } from './SerpentClimbView';
 import { SplitOrStealView } from './SplitOrStealView';
 import { SpyAmongPixelsView } from './SpyAmongPixelsView';
+import { ThirtyOneView } from './ThirtyOneView';
 import { TileCollapseView } from './TileCollapseView';
+import { WildCardsView } from './WildCardsView';
 
 export interface GameComponentProps {
   roomCode: string;
@@ -41,6 +45,10 @@ const CLIENT_GAME_COMPONENTS: Record<string, ComponentType<GameComponentProps>> 
   pathfinder: PathfinderView,
   'color-flood': ColorFloodView,
   'mirror-trace': MirrorTraceView,
+  'ludo-arena': LudoArenaView,
+  'serpent-climb': SerpentClimbView,
+  'wild-cards': WildCardsView,
+  'thirty-one': ThirtyOneView,
 };
 
 export function getGameComponent(gameId: string): ComponentType<GameComponentProps> | null {

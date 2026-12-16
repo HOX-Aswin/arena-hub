@@ -8,12 +8,16 @@ import { RoomManager } from './core/RoomManager.js';
 import { BidAndBluffRoom } from './rooms/BidAndBluffRoom.js';
 import { ColorFloodRoom } from './rooms/ColorFloodRoom.js';
 import { GravityWellsRoom } from './rooms/GravityWellsRoom.js';
+import { LudoArenaRoom } from './rooms/LudoArenaRoom.js';
 import { MirrorTraceRoom } from './rooms/MirrorTraceRoom.js';
 import { PathfinderRoom } from './rooms/PathfinderRoom.js';
 import { RicochetDuelRoom } from './rooms/RicochetDuelRoom.js';
+import { SerpentClimbRoom } from './rooms/SerpentClimbRoom.js';
 import { SplitOrStealRoom } from './rooms/SplitOrStealRoom.js';
 import { SpyAmongPixelsRoom } from './rooms/SpyAmongPixelsRoom.js';
+import { ThirtyOneRoom } from './rooms/ThirtyOneRoom.js';
 import { TileCollapseRoom } from './rooms/TileCollapseRoom.js';
+import { WildCardsRoom } from './rooms/WildCardsRoom.js';
 
 const PORT = Number(process.env.PORT) || 3001;
 const HOST = '0.0.0.0';
@@ -40,6 +44,14 @@ const ROOM_FACTORIES = {
     new ColorFloodRoom(code, onEmpty, o),
   'mirror-trace': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
     new MirrorTraceRoom(code, onEmpty, o),
+  'ludo-arena': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new LudoArenaRoom(code, onEmpty, o),
+  'serpent-climb': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new SerpentClimbRoom(code, onEmpty, o),
+  'wild-cards': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new WildCardsRoom(code, onEmpty, o),
+  'thirty-one': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new ThirtyOneRoom(code, onEmpty, o),
 } as const;
 
 for (const meta of ARENA_GAMES_CATALOG) {

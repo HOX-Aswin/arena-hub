@@ -1,4 +1,4 @@
-// Compact MessagePack sub-protocol enums and sync payload types for all 9 games.
+// Compact MessagePack sub-protocol enums and sync payload types for all 13 games.
 
 export const enum GravityWellsSub {
   C_INPUT = 1, // [seq, qix, qiy]
@@ -126,4 +126,196 @@ export interface MirrorTraceSyncPayload {
   glitchLabel: string;
   // [id, qx, alive(0/1), score]
   players: [number, number, number, number][];
+}
+
+// --- 10. Ludo Arena ('ludo-arena') ---
+
+export const enum LudoArenaSub {
+  C_ROLL_DICE = 1,
+  C_MOVE_TOKEN = 2, // { tokenIdx: number }
+  S_MOVE_EVENT = 11, // { playerId, seat, tokenIdx, dice, fromProgress, toProgress, capturedIds, eventText }
+}
+
+export interface LudoPlayerState {
+  playerId: number;
+  seat: number; // 0=Red, 1=Green, 2=Yellow, 3=Blue
+  tokens: number[]; // progress per token: -1=yard, 0..50=main track, 51..55=home col, 56=finished
+  finishedCount: number;
+  score: number;
+}
+
+export interface LudoSyncPayload {
+  round: number;
+  totalRounds: number;
+  mode: 'quick' | 'classic';
+  tokensPerPlayer: number;
+  phase: 'roll' | 'move' | 'round_end';
+  currentPlayerId: number;
+  dice: number;
+  consecutiveSixes: number;
+  movableTokens: number[];
+  players: LudoPlayerState[];
+  lastEvent: string;
+  winnerId: number;
+}
+
+// --- 11. Snakes & Ladders ('serpent-climb') ---
+
+export const enum SerpentClimbSub {
+  C_ROLL_DICE = 1,
+  S_MOVE_EVENT = 11, // SerpentMoveEvent
+}
+
+export interface SerpentJumpLink {
+  from: number;
+  to: number;
+}
+
+export interface SerpentMoveEvent {
+  seq: number;
+  playerId: number;
+  dice: number;
+  fromPos: number;
+  toPos: number;
+  steps: number[]; // tile indices stepped through (incl. bounce-back)
+  jumpType: 'none' | 'ladder' | 'snake';
+  jumpFrom: number;
+  jumpTo: number;
+  pathCoords: [number, number][]; // [col+0.5, row+0.5] in 0..10 board space
+  bonusRoll: boolean;
+  eventText: string;
+}
+
+export interface SerpentPlayerState {
+  playerId: number;
+  pos: number; // 0..100
+  score: number;
+}
+
+export interface SerpentClimbSyncPayload {
+  round: number;
+  totalRounds: number;
+  phase: 'roll' | 'round_end';
+  currentPlayerId: number;
+  lastDice: number;
+  ladders: SerpentJumpLink[];
+  snakes: SerpentJumpLink[];
+  players: SerpentPlayerState[];
+  lastMove: SerpentMoveEvent | null;
+  lastEvent: string;
+  winnerId: number;
+}
+
+// --- 12. Wild Cards ('wild-cards') ---
+
+export const enum WildCardsSub {
+  C_PLAY_CARD = 1, // { cardId: number, chosenColor?: WildColor }
+  C_DRAW_CARD = 2,
+  C_PASS_TURN = 3,
+  C_CALL_WILD = 4,
+  C_CATCH_WILD = 5, // { targetId: number }
+  S_PRIVATE_HAND = 11, // { hand: WildCardItem[], playableIds: number[] }
+  S_ACTION_EVENT = 12, // { text: string, actorId: number }
+}
+
+export type WildColor = 'red' | 'yellow' | 'green' | 'blue';
+export type WildCardColor = WildColor | 'wild';
+export type WildCardValue =
+  | '0'
+  | '1'
+  | '2'
+  | '3'
+  | '4'
+  | '5'
+  | '6'
+  | '7'
+  | '8'
+  | '9'
+  | 'skip'
+  | 'reverse'
+  | 'draw2'
+  | 'wild'
+  | 'wild4';
+
+export interface WildCardItem {
+  id: number;
+  color: WildCardColor;
+  value: WildCardValue;
+}
+
+export interface WildPublicPlayer {
+  playerId: number;
+  handCount: number;
+  calledWild: boolean;
+  canBeCaught: boolean;
+  score: number;
+}
+
+export interface WildCardsSyncPayload {
+  round: number;
+  totalRounds: number;
+  phase: 'play' | 'drew_playable' | 'round_end';
+  currentPlayerId: number;
+  direction: 1 | -1;
+  activeColor: WildColor;
+  topCard: WildCardItem;
+  deckCount: number;
+  discardCount: number;
+  players: WildPublicPlayer[];
+  lastEvent: string;
+  winnerId: number;
+}
+
+// --- 13. Thirty-One Blitz ('thirty-one') ---
+
+export const enum ThirtyOneSub {
+  C_DRAW_DECK = 1,
+  C_DRAW_DISCARD = 2,
+  C_DISCARD_CARD = 3, // { cardId: number }
+  C_KNOCK = 4,
+  S_PRIVATE_HAND = 11, // { hand: PlayingCardItem[], handValue: number, justDrewId: number | null }
+  S_ROUND_REVEAL = 12, // ThirtyOneRevealPayload
+}
+
+export type CardSuit = 'S' | 'H' | 'D' | 'C';
+export type CardRank = '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | 'J' | 'Q' | 'K' | 'A';
+
+export interface PlayingCardItem {
+  id: number;
+  suit: CardSuit;
+  rank: CardRank;
+}
+
+export interface ThirtyOnePublicPlayer {
+  playerId: number;
+  handCount: number;
+  knocked: boolean;
+  score: number;
+}
+
+export interface ThirtyOneRevealEntry {
+  playerId: number;
+  hand: PlayingCardItem[];
+  handValue: number;
+  isWinner: boolean;
+}
+
+export interface ThirtyOneRevealPayload {
+  round: number;
+  reason: 'blitz31' | 'knock' | 'deck_out';
+  winnerIds: number[];
+  entries: ThirtyOneRevealEntry[];
+  summary: string;
+}
+
+export interface ThirtyOneSyncPayload {
+  round: number;
+  totalRounds: number;
+  phase: 'draw' | 'discard' | 'reveal';
+  currentPlayerId: number;
+  knockerId: number;
+  topDiscard: PlayingCardItem | null;
+  deckCount: number;
+  players: ThirtyOnePublicPlayer[];
+  lastEvent: string;
 }
