@@ -221,7 +221,11 @@ export class RoomController {
     if (resolvedPlaylist.length === 0) {
       const p = this.players.get(requesterId);
       if (p) {
-        this.sendBinary(p.ws, encodeError(400, 'Select at least one game to start the match.'));
+        const msg =
+          this.config.selectionMode === 'random'
+            ? 'Select at least one category tag with active games to start.'
+            : 'Select at least one game to start the match.';
+        this.sendBinary(p.ws, encodeError(400, msg));
       }
       return;
     }
@@ -291,11 +295,20 @@ export class RoomController {
       return this.config.selectedGameIds.filter((id) => availableIds.includes(id));
     }
 
-    // Fisher-Yates shuffle
+    const allowedSet = new Set(this.config.allowedTags);
+    const taggedPool = availableIds.filter((id) => {
+      const tags = this.registry.get(id)?.metadata.tags ?? [];
+      return tags.some((t) => allowedSet.has(t));
+    });
+    if (taggedPool.length === 0) {
+      return [];
+    }
+
+    // Fisher-Yates shuffle exclusively from tag-matching modules
     const targetCount = this.config.randomGameCount;
     const queue: string[] = [];
     while (queue.length < targetCount) {
-      const pool = [...availableIds];
+      const pool = [...taggedPool];
       for (let i = pool.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [pool[i], pool[j]] = [pool[j], pool[i]];

@@ -1,4 +1,4 @@
-// Compact MessagePack sub-protocol enums and sync payload types for all 13 games.
+// Compact MessagePack sub-protocol enums and sync payload types for all 15 games.
 
 export const enum GravityWellsSub {
   C_INPUT = 1, // [seq, qix, qiy]
@@ -318,4 +318,92 @@ export interface ThirtyOneSyncPayload {
   deckCount: number;
   players: ThirtyOnePublicPlayer[];
   lastEvent: string;
+}
+
+// --- 14. Chronicle Quest ('chronicle-quest') ---
+
+export const enum ChronicleQuestSub {
+  C_VOTE_CHOICE = 1, // { chapter: number, choiceIdx: number }
+  S_PRIVATE_ROLE = 11, // ChroniclePrivateRole
+}
+
+export interface ChroniclePrivateRole {
+  roleName: string;
+  itemName: string;
+  abilityHint: string;
+}
+
+export interface ChronicleChoiceOption {
+  idx: number;
+  label: string;
+  detail: string;
+  favoredRole: string;
+  voteCount: number;
+}
+
+export interface ChronicleQuestSyncPayload {
+  round: number;
+  totalRounds: number;
+  arcTitle: string;
+  chapter: number;
+  totalChapters: number;
+  phase: 'vote' | 'outcome';
+  sceneTitle: string;
+  sceneText: string;
+  survivalPct: number;
+  teamDiscovery: number;
+  choices: ChronicleChoiceOption[];
+  votedIds: number[];
+  chosenIdx: number | null;
+  outcomeText: string;
+  synergyTriggered: string;
+}
+
+// --- 15. Alibi Express ('alibi-express') ---
+
+export const enum AlibiExpressSub {
+  C_FLAG_CLUE = 1, // { targetId: number, note: string }
+  C_READY_NEXT = 2,
+  C_VOTE_CULPRIT = 3, // { targetId: number }
+  S_PRIVATE_DOSSIER = 11, // AlibiPrivateDossier
+  S_FINALE_REVEAL = 12, // AlibiFinaleReveal
+}
+
+export interface AlibiPrivateDossier {
+  suspectName: string;
+  alibiWindow: string;
+  secretClue: string;
+  isCulprit: boolean;
+  motive: string;
+}
+
+export interface AlibiPublicSuspect {
+  playerId: number;
+  suspectName: string;
+  alibiWindow: string;
+  flagCount: number;
+  ready: boolean;
+  voted: boolean;
+}
+
+export interface AlibiFinaleReveal {
+  culpritPlayerId: number;
+  culpritSuspectName: string;
+  motive: string;
+  caught: boolean;
+  voteCounts: Record<string, number>;
+  summary: string;
+}
+
+export interface AlibiExpressSyncPayload {
+  round: number;
+  totalRounds: number;
+  caseTitle: string;
+  caseSetting: string;
+  act: number;
+  totalActs: number;
+  phase: 'investigate' | 'accuse' | 'finale';
+  evidenceLog: string[];
+  suspects: AlibiPublicSuspect[];
+  flaggedNotes: { authorName: string; targetName: string; note: string }[];
 }

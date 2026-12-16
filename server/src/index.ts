@@ -5,7 +5,9 @@ import { WebSocketServer } from 'ws';
 import { ARENA_GAMES_CATALOG } from '../../shared/arenaCatalog.js';
 import { GameRegistry, type GameRoomOverrides } from './core/GameRegistry.js';
 import { RoomManager } from './core/RoomManager.js';
+import { AlibiExpressRoom } from './rooms/AlibiExpressRoom.js';
 import { BidAndBluffRoom } from './rooms/BidAndBluffRoom.js';
+import { ChronicleQuestRoom } from './rooms/ChronicleQuestRoom.js';
 import { ColorFloodRoom } from './rooms/ColorFloodRoom.js';
 import { GravityWellsRoom } from './rooms/GravityWellsRoom.js';
 import { LudoArenaRoom } from './rooms/LudoArenaRoom.js';
@@ -52,6 +54,10 @@ const ROOM_FACTORIES = {
     new WildCardsRoom(code, onEmpty, o),
   'thirty-one': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
     new ThirtyOneRoom(code, onEmpty, o),
+  'chronicle-quest': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new ChronicleQuestRoom(code, onEmpty, o),
+  'alibi-express': (code: string, onEmpty: (c: string) => void, o?: GameRoomOverrides) =>
+    new AlibiExpressRoom(code, onEmpty, o),
 } as const;
 
 for (const meta of ARENA_GAMES_CATALOG) {

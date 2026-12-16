@@ -10,7 +10,12 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
-import type { GameMetadata } from '@shared/games';
+import {
+  ALL_GAME_TAGS,
+  GAME_TAG_META,
+  type GameMetadata,
+  type GameTag,
+} from '@shared/games';
 import { fetchServerHealth } from '../net/apiClient';
 import type { ConnectionState } from '../net/wsClient';
 import { PingBadge } from './PingBadge';
@@ -42,6 +47,7 @@ export function LobbyView({
 }: LobbyViewProps) {
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [isWakingServer, setIsWakingServer] = useState(false);
+  const [selectedTag, setSelectedTag] = useState<'all' | GameTag>('all');
 
   useEffect(() => {
     if (initialJoinCode) {
@@ -233,9 +239,47 @@ export function LobbyView({
                 </h2>
               </div>
               <span className="rounded-full border border-slate-700 bg-slate-950/80 px-2.5 py-0.5 text-xs font-semibold text-slate-400">
-                {games.length} Available
+                {selectedTag === 'all'
+                  ? `${games.length} Available`
+                  : `${games.filter((g) => g.tags?.includes(selectedTag)).length} / ${games.length}`}
               </span>
             </div>
+
+            {gamesLoaded && games.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTag('all')}
+                  className={`shrink-0 rounded-full border px-3 py-1 text-xs font-bold transition ${
+                    selectedTag === 'all'
+                      ? 'border-cyan-400 bg-cyan-400 text-slate-950'
+                      : 'border-slate-700 bg-slate-950/70 text-slate-300 hover:border-slate-600'
+                  }`}
+                >
+                  All ({games.length})
+                </button>
+                {ALL_GAME_TAGS.map((tag) => {
+                  const meta = GAME_TAG_META[tag];
+                  const active = selectedTag === tag;
+                  const count = games.filter((g) => g.tags?.includes(tag)).length;
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => setSelectedTag(tag)}
+                      className="shrink-0 rounded-full border px-3 py-1 text-xs font-bold transition"
+                      style={{
+                        borderColor: active ? meta.color : 'rgba(51, 65, 85, 0.9)',
+                        backgroundColor: active ? `${meta.color}28` : 'rgba(2, 6, 23, 0.7)',
+                        color: active ? meta.color : '#cbd5e1',
+                      }}
+                    >
+                      {meta.label} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {!gamesLoaded ? (
               <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-8 text-sm text-slate-400">
@@ -253,7 +297,9 @@ export function LobbyView({
               </div>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
-                {games.map((game) => (
+                {games
+                  .filter((g) => selectedTag === 'all' || g.tags?.includes(selectedTag))
+                  .map((game) => (
                   <div
                     key={game.id}
                     className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/60 p-4 transition hover:border-slate-700"
@@ -277,6 +323,28 @@ export function LobbyView({
                       </div>
                       <h3 className="text-base font-bold text-white">{game.name}</h3>
                       <p className="mt-1 text-xs leading-relaxed text-slate-400">{game.tagline}</p>
+
+                      {Array.isArray(game.tags) && game.tags.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap gap-1">
+                          {game.tags.map((tag) => {
+                            const tMeta = GAME_TAG_META[tag];
+                            if (!tMeta) return null;
+                            return (
+                              <span
+                                key={tag}
+                                className="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                style={{
+                                  backgroundColor: `${tMeta.color}1e`,
+                                  color: tMeta.color,
+                                  border: `1px solid ${tMeta.color}44`,
+                                }}
+                              >
+                                {tMeta.label}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
 
                     {game.controls.length > 0 && (

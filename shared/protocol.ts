@@ -2,8 +2,10 @@
 // Generic Hub-and-Spoke framing for configurable party lobbies, playlists, and games.
 
 import {
+  ALL_GAME_TAGS,
   sanitizeRoomConfig,
   type GameDifficulty,
+  type GameTag,
   type RoomMatchConfig,
   type ScoringMode,
   type SelectionMode,
@@ -152,8 +154,14 @@ export function encodeClientGamePayload(subType: number, payload: Uint8Array): A
 function encodeConfigBytes(packetType: number, config: RoomMatchConfig): ArrayBuffer {
   const encodedIds = config.selectedGameIds.map((id) => textEncoder.encode(id.slice(0, 64)));
   const totalIdBytes = encodedIds.reduce((acc, b) => acc + 1 + b.length, 0);
-  // Header: 1(type) + 1(selMode) + 1(randomCount) + 1(roundDuration) + 1(roundsPerGame) + 1(difficulty) + 1(scoring) + 1(maxPlayers) + 1(idCount) = 9
-  const buf = new ArrayBuffer(9 + totalIdBytes);
+  let tagMask = 0;
+  ALL_GAME_TAGS.forEach((tag, bit) => {
+    if (config.allowedTags.includes(tag)) {
+      tagMask |= 1 << bit;
+    }
+  });
+  // Header: 1(type) + 1(selMode) + 1(randomCount) + 1(roundDuration) + 1(roundsPerGame) + 1(difficulty) + 1(scoring) + 1(maxPlayers) + 1(tagMask) + 1(idCount) = 10
+  const buf = new ArrayBuffer(10 + totalIdBytes);
   const view = new DataView(buf);
   const bytes = new Uint8Array(buf);
   let offset = 0;
@@ -166,6 +174,7 @@ function encodeConfigBytes(packetType: number, config: RoomMatchConfig): ArrayBu
   view.setUint8(offset, diffCode); offset += 1;
   view.setUint8(offset, config.scoringMode === 'double-final' ? 1 : 0); offset += 1;
   view.setUint8(offset, config.maxPlayers); offset += 1;
+  view.setUint8(offset, tagMask); offset += 1;
   view.setUint8(offset, encodedIds.length); offset += 1;
 
   for (const idBytes of encodedIds) {
@@ -187,6 +196,13 @@ function decodeConfigBytes(buf: ArrayBuffer): RoomMatchConfig {
   const difficulty: GameDifficulty = diffCode === 0 ? 'easy' : diffCode === 2 ? 'hard' : 'mixed';
   const scoringMode: ScoringMode = view.getUint8(offset) === 1 ? 'double-final' : 'standard'; offset += 1;
   const maxPlayers = view.getUint8(offset); offset += 1;
+  const tagMask = view.getUint8(offset); offset += 1;
+  const allowedTags: GameTag[] = [];
+  ALL_GAME_TAGS.forEach((tag, bit) => {
+    if ((tagMask & (1 << bit)) !== 0) {
+      allowedTags.push(tag);
+    }
+  });
   const idCount = view.getUint8(offset); offset += 1;
 
   const selectedGameIds: string[] = [];
@@ -201,6 +217,7 @@ function decodeConfigBytes(buf: ArrayBuffer): RoomMatchConfig {
   return sanitizeRoomConfig({
     selectionMode,
     selectedGameIds,
+    allowedTags,
     randomGameCount,
     roundDurationSec,
     roundsPerGame,

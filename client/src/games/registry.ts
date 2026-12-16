@@ -2,7 +2,9 @@ import type { ComponentType } from 'react';
 import type { RoomLifecycleState, RoomPlayerInfo } from '@shared/protocol';
 import type { ConnectionState } from '../net/wsClient';
 import type { FullscreenControls } from '../hooks/useFullscreen';
+import { AlibiExpressView } from './AlibiExpressView';
 import { BidAndBluffView } from './BidAndBluffView';
+import { ChronicleQuestView } from './ChronicleQuestView';
 import { ColorFloodView } from './ColorFloodView';
 import { GravityWellsView } from './GravityWellsView';
 import { LudoArenaView } from './LudoArenaView';
@@ -49,7 +51,11 @@ const CLIENT_GAME_COMPONENTS: Record<string, ComponentType<GameComponentProps>> 
   'serpent-climb': SerpentClimbView,
   'wild-cards': WildCardsView,
   'thirty-one': ThirtyOneView,
+  'chronicle-quest': ChronicleQuestView,
+  'alibi-express': AlibiExpressView,
 };
+
+export const GAME_COMPONENTS = CLIENT_GAME_COMPONENTS;
 
 export function getGameComponent(gameId: string): ComponentType<GameComponentProps> | null {
   return CLIENT_GAME_COMPONENTS[gameId] ?? null;

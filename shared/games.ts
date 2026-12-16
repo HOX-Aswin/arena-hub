@@ -1,5 +1,44 @@
 export type GameStatus = 'active' | 'coming_soon';
 
+export type GameTag = 'quick-competitive' | 'casual' | 'coop' | 'story';
+
+export const ALL_GAME_TAGS: readonly GameTag[] = [
+  'quick-competitive',
+  'casual',
+  'coop',
+  'story',
+] as const;
+
+export const GAME_TAG_META: Record<
+  GameTag,
+  { id: GameTag; label: string; shortLabel: string; color: string }
+> = {
+  'quick-competitive': {
+    id: 'quick-competitive',
+    label: 'Quick Competitive',
+    shortLabel: 'Quick Comp',
+    color: '#22d3ee',
+  },
+  casual: {
+    id: 'casual',
+    label: 'Casual',
+    shortLabel: 'Casual',
+    color: '#f59e0b',
+  },
+  coop: {
+    id: 'coop',
+    label: 'Co-Op',
+    shortLabel: 'Co-Op',
+    color: '#10b981',
+  },
+  story: {
+    id: 'story',
+    label: 'Story Games',
+    shortLabel: 'Story',
+    color: '#a855f7',
+  },
+};
+
 export interface GameMetadata {
   id: string;
   name: string;
@@ -10,8 +49,11 @@ export interface GameMetadata {
   status: GameStatus;
   accentColor: string;
   badge: string;
+  tags: GameTag[];
   controls: string[];
 }
+
+export type GameDefinition = GameMetadata;
 
 export type SelectionMode = 'custom' | 'random';
 export type GameDifficulty = 'easy' | 'mixed' | 'hard';
@@ -23,6 +65,7 @@ export const ALLOWED_ROUNDS_PER_GAME = [1, 2, 3, 5] as const;
 export interface RoomMatchConfig {
   selectionMode: SelectionMode;
   selectedGameIds: string[];
+  allowedTags: GameTag[];
   randomGameCount: number;
   roundDurationSec: number;
   roundsPerGame: number;
@@ -34,6 +77,7 @@ export interface RoomMatchConfig {
 export const DEFAULT_ROOM_CONFIG: RoomMatchConfig = {
   selectionMode: 'random',
   selectedGameIds: [],
+  allowedTags: [...ALL_GAME_TAGS],
   randomGameCount: 3,
   roundDurationSec: 45,
   roundsPerGame: 1,
@@ -125,9 +169,20 @@ export function sanitizeRoomConfig(
     Math.min(8, Math.round(Number(raw.maxPlayers) || DEFAULT_ROOM_CONFIG.maxPlayers))
   );
 
+  const allowedTags: GameTag[] = Array.isArray(raw.allowedTags)
+    ? Array.from(
+        new Set(
+          raw.allowedTags.filter((t): t is GameTag =>
+            (ALL_GAME_TAGS as readonly string[]).includes(String(t))
+          )
+        )
+      )
+    : [...ALL_GAME_TAGS];
+
   return {
     selectionMode,
     selectedGameIds,
+    allowedTags,
     randomGameCount,
     roundDurationSec,
     roundsPerGame,

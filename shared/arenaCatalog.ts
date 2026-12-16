@@ -12,6 +12,7 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#38bdf8',
     badge: 'Real-Time Orbital Tag',
+    tags: ['quick-competitive'],
     controls: ['Joystick / WASD', 'Thrust'],
   },
   {
@@ -25,6 +26,7 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#22d3ee',
     badge: 'Hexagon Spleef Survival',
+    tags: ['quick-competitive'],
     controls: ['Joystick / WASD', 'Dash / Space'],
   },
   {
@@ -38,6 +40,7 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#f472b6',
     badge: 'Bank-Shot Arena',
+    tags: ['quick-competitive'],
     controls: ['Joystick / WASD', 'Fire / Click'],
   },
   {
@@ -51,6 +54,7 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#fbbf24',
     badge: 'Mind-Game',
+    tags: ['quick-competitive'],
     controls: ['Split / Steal / Shield'],
   },
   {
@@ -64,6 +68,7 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#a78bfa',
     badge: 'Social Deduction',
+    tags: ['casual', 'coop'],
     controls: ['1-Word Clue', 'Vote Suspect'],
   },
   {
@@ -77,6 +82,7 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#fb923c',
     badge: 'Lowest Unique Number',
+    tags: ['quick-competitive'],
     controls: ['Tap Number 1–15'],
   },
   {
@@ -90,6 +96,7 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#34d399',
     badge: 'Fog-of-War Maze Race',
+    tags: ['quick-competitive'],
     controls: ['Joystick / WASD', 'Sprint'],
   },
   {
@@ -103,6 +110,7 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#ec4899',
     badge: 'Territory Conquest',
+    tags: ['quick-competitive'],
     controls: ['Tap Color Swatch / 1–6'],
   },
   {
@@ -116,6 +124,7 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#facc15',
     badge: 'Inverted Reflex Track',
+    tags: ['quick-competitive'],
     controls: ['Left / Right Touch', 'A / D Keys'],
   },
   {
@@ -129,6 +138,7 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#f59e0b',
     badge: 'Classic Board',
+    tags: ['casual'],
     controls: ['Tap Roll Dice', 'Tap Highlighted Token'],
   },
   {
@@ -142,6 +152,7 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#10b981',
     badge: 'Classic Board',
+    tags: ['casual'],
     controls: ['Tap Roll Dice'],
   },
   {
@@ -155,6 +166,7 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#ef4444',
     badge: 'UNO-Style Cards',
+    tags: ['casual'],
     controls: ['Tap Card to Play', 'Draw / Call WILD!'],
   },
   {
@@ -168,6 +180,35 @@ export const ARENA_GAMES_CATALOG: GameMetadata[] = [
     status: 'active',
     accentColor: '#38bdf8',
     badge: '52-Card Blitz',
+    tags: ['casual'],
     controls: ['Draw Deck / Discard', 'Tap Card to Discard', 'Knock'],
+  },
+  {
+    id: 'chronicle-quest',
+    name: 'Chronicle Quest',
+    tagline: '4-chapter branching co-op adventure',
+    description:
+      'Take secret crew roles and vote together across 4 high-stakes chapters across Space Station Meltdown, Sunken Temple, and Cyber Heist arcs.',
+    minPlayers: 2,
+    maxPlayers: 8,
+    status: 'active',
+    accentColor: '#a855f7',
+    badge: 'Story Co-Op',
+    tags: ['story', 'coop'],
+    controls: ['Vote 1 of 3 Choices', 'Role Item Synergy'],
+  },
+  {
+    id: 'alibi-express',
+    name: 'Alibi Express',
+    tagline: '3-act murder-mystery story & culprit vote',
+    description:
+      'Inspect private suspect dossiers, cross-examine alibi windows across 3 escalating acts of forensic evidence, flag contradictions, and unmask the culprit.',
+    minPlayers: 2,
+    maxPlayers: 8,
+    status: 'active',
+    accentColor: '#ec4899',
+    badge: 'Mystery Story',
+    tags: ['story', 'casual'],
+    controls: ['Inspect Dossier', 'Flag Clues & Vote'],
   },
 ];

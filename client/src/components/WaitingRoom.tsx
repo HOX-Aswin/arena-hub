@@ -15,11 +15,14 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  ALL_GAME_TAGS,
   ALLOWED_ROUNDS_PER_GAME,
   ALLOWED_ROUND_DURATIONS,
+  GAME_TAG_META,
   PLAYER_PALETTE,
   type GameDifficulty,
   type GameMetadata,
+  type GameTag,
   type RoomMatchConfig,
   type ScoringMode,
   type SelectionMode,
@@ -58,6 +61,7 @@ export function WaitingRoom({
   onLeaveRoom,
 }: WaitingRoomProps) {
   const [copied, setCopied] = useState(false);
+  const [customTagFilter, setCustomTagFilter] = useState<'all' | GameTag>('all');
 
   const isHost = playerId === hostId;
   const activeGames = gamesCatalog.filter((g) => g.status === 'active');
@@ -65,6 +69,14 @@ export function WaitingRoom({
   const patchConfig = (patch: Partial<RoomMatchConfig>) => {
     if (!isHost) return;
     onUpdateConfig({ ...config, ...patch });
+  };
+
+  const toggleAllowedTag = (tag: GameTag) => {
+    if (!isHost) return;
+    const current = config.allowedTags ?? [...ALL_GAME_TAGS];
+    const exists = current.includes(tag);
+    const nextTags = exists ? current.filter((t) => t !== tag) : [...current, tag];
+    patchConfig({ allowedTags: nextTags });
   };
 
   const toggleGameId = (gameId: string) => {
@@ -95,9 +107,16 @@ export function WaitingRoom({
         }, 2)
       : 2;
 
+  const allowedTagsSet = new Set(config.allowedTags ?? ALL_GAME_TAGS);
+  const matchingRandomGames = activeGames.filter((g) =>
+    (g.tags ?? []).some((t) => allowedTagsSet.has(t))
+  );
+
   const hasValidPlaylist =
     activeGames.length > 0 &&
-    (config.selectionMode === 'random' || config.selectedGameIds.length > 0);
+    (config.selectionMode === 'random'
+      ? matchingRandomGames.length > 0
+      : config.selectedGameIds.length > 0);
   const canHostStart = isHost && hasValidPlaylist && players.length >= minNeededToStart;
 
   const minAllowedMaxPlayers = Math.max(2, players.length);
@@ -297,32 +316,106 @@ export function WaitingRoom({
                 )}
 
                 {config.selectionMode === 'random' ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <span className="text-xs text-slate-300">
-                      Number of shuffled games in playlist:
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {[1, 2, 3, 5, 7, 10].map((count) => (
-                        <button
-                          key={count}
-                          type="button"
-                          disabled={!isHost}
-                          onClick={() => patchConfig({ randomGameCount: count })}
-                          className={`h-8 min-w-[2.2rem] rounded-lg border px-2 text-xs font-bold transition ${
-                            config.randomGameCount === count
-                              ? 'border-cyan-400 bg-cyan-400/20 text-cyan-200'
-                              : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700'
-                          } disabled:cursor-default`}
-                        >
-                          {count}
-                        </button>
-                      ))}
+                  <div className="space-y-3 pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-xs text-slate-300">
+                        Number of shuffled games in playlist:
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[1, 2, 3, 5, 7, 10].map((count) => (
+                          <button
+                            key={count}
+                            type="button"
+                            disabled={!isHost}
+                            onClick={() => patchConfig({ randomGameCount: count })}
+                            className={`h-8 min-w-[2.2rem] rounded-lg border px-2 text-xs font-bold transition ${
+                              config.randomGameCount === count
+                                ? 'border-cyan-400 bg-cyan-400/20 text-cyan-200'
+                                : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700'
+                            } disabled:cursor-default`}
+                          >
+                            {count}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 border-t border-slate-800/80 pt-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                          Included Categories
+                        </span>
+                        <span className="font-mono text-[11px] text-cyan-300">
+                          {matchingRandomGames.length} games in pool
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ALL_GAME_TAGS.map((tag) => {
+                          const meta = GAME_TAG_META[tag];
+                          const enabled = allowedTagsSet.has(tag);
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              disabled={!isHost}
+                              onClick={() => toggleAllowedTag(tag)}
+                              className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition disabled:cursor-default"
+                              style={{
+                                borderColor: enabled ? meta.color : 'rgba(51, 65, 85, 0.8)',
+                                backgroundColor: enabled ? `${meta.color}24` : 'rgba(15, 23, 42, 0.7)',
+                                color: enabled ? meta.color : '#64748b',
+                              }}
+                            >
+                              {enabled && <Check className="h-3 w-3 stroke-[3]" />}
+                              <span>{meta.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 ) : activeGames.length > 0 ? (
-                  <div className="pt-1">
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      <button
+                        type="button"
+                        onClick={() => setCustomTagFilter('all')}
+                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition ${
+                          customTagFilter === 'all'
+                            ? 'border-cyan-400 bg-cyan-400 text-slate-950'
+                            : 'border-slate-700 bg-slate-900 text-slate-300'
+                        }`}
+                      >
+                        All ({activeGames.length})
+                      </button>
+                      {ALL_GAME_TAGS.map((tag) => {
+                        const meta = GAME_TAG_META[tag];
+                        const active = customTagFilter === tag;
+                        const count = activeGames.filter((g) => (g.tags ?? []).includes(tag)).length;
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => setCustomTagFilter(tag)}
+                            className="shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition"
+                            style={{
+                              borderColor: active ? meta.color : 'rgba(51, 65, 85, 0.8)',
+                              backgroundColor: active ? `${meta.color}24` : 'rgba(15, 23, 42, 0.7)',
+                              color: active ? meta.color : '#94a3b8',
+                            }}
+                          >
+                            {meta.label} ({count})
+                          </button>
+                        );
+                      })}
+                    </div>
+
                     <div className="grid gap-2 sm:grid-cols-2">
-                        {activeGames.map((game) => {
+                        {activeGames
+                          .filter(
+                            (g) => customTagFilter === 'all' || (g.tags ?? []).includes(customTagFilter)
+                          )
+                          .map((game) => {
                           const selected = config.selectedGameIds.includes(game.id);
                           return (
                             <button
@@ -330,7 +423,7 @@ export function WaitingRoom({
                               type="button"
                               disabled={!isHost}
                               onClick={() => toggleGameId(game.id)}
-                              className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left transition ${
+                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition ${
                                 selected
                                   ? 'border-cyan-400/70 bg-cyan-400/15 text-white'
                                   : 'border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700'
@@ -338,8 +431,26 @@ export function WaitingRoom({
                             >
                               <div className="min-w-0">
                                 <div className="truncate text-xs font-bold">{game.name}</div>
-                                <div className="truncate text-[10px] text-slate-400">
-                                  {game.minPlayers}–{game.maxPlayers} players
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                                  <span className="text-[10px] text-slate-400">
+                                    {game.minPlayers}–{game.maxPlayers}p
+                                  </span>
+                                  {(game.tags ?? []).map((tag) => {
+                                    const tm = GAME_TAG_META[tag];
+                                    if (!tm) return null;
+                                    return (
+                                      <span
+                                        key={tag}
+                                        className="rounded px-1 py-0.5 text-[9px] font-bold"
+                                        style={{
+                                          backgroundColor: `${tm.color}1e`,
+                                          color: tm.color,
+                                        }}
+                                      >
+                                        {tm.shortLabel}
+                                      </span>
+                                    );
+                                  })}
                                 </div>
                               </div>
                               <div
@@ -504,6 +615,8 @@ export function WaitingRoom({
                       ? 'Waiting for at least one registered game module on the server.'
                       : players.length < minNeededToStart
                       ? `Need at least ${minNeededToStart} players in the room to start.`
+                      : config.selectionMode === 'random' && matchingRandomGames.length === 0
+                      ? 'Select at least 1 category tag with active games above.'
                       : config.selectionMode === 'custom' && config.selectedGameIds.length === 0
                       ? 'Select at least 1 game from the checklist above.'
                       : `Ready to launch ${
